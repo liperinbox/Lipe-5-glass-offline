@@ -1,0 +1,1176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isWhitelistedAdminToken() {
+      return isSignedIn()
+        && isEmailVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == 'liper.inbox@gmail.com'
+          || request.auth.token.email.lower() == 'repilyevrah@gmail.com'
+        );
+    }
+
+    function isValidRoleAssignment(data) {
+      return (
+        (!('role' in data) || (
+          data.role == 'user'
+          || (data.role == 'admin' && isWhitelistedAdminToken())
+        ))
+        && (!('isAdmin' in data) || (
+          data.isAdmin == false
+          || (data.isAdmin == true && isWhitelistedAdminToken())
+        ))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUsername(username) {
+      return username is string
+        && username.size() >= 3
+        && username.size() <= 24
+        && username.matches('^[a-z0-9_]{3,24}$');
+    }
+
+    function isValidProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['name'])
+        && profile.keys().hasOnly(['name', 'username', 'logoId', 'logoColor'])
+        && profile.name is string
+        && profile.name.size() <= 100
+        && (!('username' in profile) || isValidUsername(profile.username))
+        && (!('logoId' in profile) || (
+          profile.logoId is string
+          && profile.logoId.size() >= 1
+          && profile.logoId.size() <= 64
+          && profile.logoId.matches('^[a-zA-Z0-9_\\-]+$')
+        ))
+        && (!('logoColor' in profile) || isValidHexColor(profile.logoColor));
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'profile',
+          'rootMonth',
+          'rootBalance',
+          'manualOverrides',
+          'startingDates',
+          'suppressedSalaryMonths',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'phoneNumber',
+          'role',
+          'isAdmin',
+          'profile',
+          'rootMonth',
+          'rootDate',
+          'rootBalance',
+          'manualOverrides',
+          'startingDates',
+          'suppressedSalaryMonths',
+          'suppressedAutomationSlots',
+          'defaultSavingsAppId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() <= 320
+        && (!('phoneNumber' in data) || (
+          data.phoneNumber is string
+          && data.phoneNumber.size() <= 32
+          && data.phoneNumber.matches('^(\\+[1-9]\\d{6,14})?$')
+        ))
+        && (!('role' in data) || (data.role is string && data.role in ['admin', 'user']))
+        && (!('isAdmin' in data) || data.isAdmin is bool)
+        && isValidProfile(data.profile)
+        && data.rootMonth is string
+        && data.rootMonth.size() <= 7
+        && data.rootMonth.matches('^(\\d{4}-\\d{2})?$')
+        && (!('rootDate' in data) || (
+          data.rootDate is string
+          && data.rootDate.size() <= 10
+          && data.rootDate.matches('^(\\d{4}-\\d{2}-\\d{2})?$')
+        ))
+        && data.rootBalance is number
+        && data.manualOverrides is map
+        && data.manualOverrides.size() <= 240
+        && data.startingDates is map
+        && data.startingDates.size() <= 240
+        && data.suppressedSalaryMonths is list
+        && data.suppressedSalaryMonths.size() <= 500
+        && (data.suppressedSalaryMonths.size() == 0 || (
+          data.suppressedSalaryMonths[0] is string
+          && data.suppressedSalaryMonths[0].size() <= 160
+        ))
+        && (!('suppressedAutomationSlots' in data) || (
+          data.suppressedAutomationSlots is list
+          && data.suppressedAutomationSlots.size() <= 500
+          && (data.suppressedAutomationSlots.size() == 0 || (
+            data.suppressedAutomationSlots[0] is string
+            && data.suppressedAutomationSlots[0].size() <= 160
+          ))
+        ))
+        && (!('defaultSavingsAppId' in data) || isValidId(data.defaultSavingsAppId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'date',
+          'description',
+          'type',
+          'amount',
+          'status',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'date',
+          'description',
+          'type',
+          'amount',
+          'status',
+          'createdAt',
+          'salaryId',
+          'salaryEdited',
+          'sourceKind',
+          'sourceId',
+          'descriptionTags',
+          'hearted',
+          'hidden',
+          'isLoan',
+          'loanGroupId',
+          'loanInterestPct',
+          'cardId',
+          'paymentMethodAppId',
+          'isCardCreditCharge',
+          'cardPaymentForCardId',
+          'automationId',
+          'automationMonthKey',
+          'automationEdited',
+          'linkedFinanceTxId',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 300
+        && data.type in ['inflow', 'outflow']
+        && data.amount is number
+        && data.amount >= 0
+        && data.status in ['confirmed', 'pending', 'missed']
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && (!('salaryId' in data) || isValidId(data.salaryId))
+        && (!('salaryEdited' in data) || data.salaryEdited is bool)
+        && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
+        && (!('sourceId' in data) || isValidId(data.sourceId))
+        && (!('descriptionTags' in data) || (
+          data.descriptionTags is list
+          && data.descriptionTags.size() <= 50
+          && (
+            data.descriptionTags.size() == 0
+            || (
+              data.descriptionTags[0] is string
+              && data.descriptionTags[0].size() >= 1
+              && data.descriptionTags[0].size() <= 160
+            )
+          )
+        ))
+        && (!('hearted' in data) || data.hearted is bool)
+        && (!('hidden' in data) || data.hidden is bool)
+        && (!('isLoan' in data) || data.isLoan is bool)
+        && (!('loanGroupId' in data) || isValidId(data.loanGroupId))
+        && (!('loanInterestPct' in data) || (data.loanInterestPct is number && data.loanInterestPct >= 0))
+        && (!('cardId' in data) || isValidId(data.cardId))
+        && (!('paymentMethodAppId' in data) || isValidId(data.paymentMethodAppId))
+        && (!('isCardCreditCharge' in data) || data.isCardCreditCharge is bool)
+        && (!('cardPaymentForCardId' in data) || isValidId(data.cardPaymentForCardId))
+        && (!('automationId' in data) || isValidId(data.automationId))
+        && (!('automationMonthKey' in data) || (
+          data.automationMonthKey is string
+          && data.automationMonthKey.size() == 7
+          && data.automationMonthKey.matches('^\\d{4}-\\d{2}$')
+        ))
+        && (!('automationEdited' in data) || data.automationEdited is bool)
+        && (!('linkedFinanceTxId' in data) || isValidId(data.linkedFinanceTxId))
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalaryConfig(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'name',
+          'dayOfMonth',
+          'amount',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'name',
+          'dayOfMonth',
+          'amount',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.dayOfMonth is number
+        && data.dayOfMonth >= 1
+        && data.dayOfMonth <= 31
+        && data.amount is number
+        && data.amount >= 0
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserApp(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'kind',
+          'name',
+          'color',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'kind',
+          'name',
+          'color',
+          'presetId',
+          'creditLimit',
+          'statementDay',
+          'dueDay',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.kind in ['savings', 'debt']
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isValidHexColor(data.color)
+        && (!('presetId' in data) || isValidId(data.presetId))
+        && (!('creditLimit' in data) || (data.creditLimit is number && data.creditLimit >= 0))
+        && (!('statementDay' in data) || (data.statementDay is number && data.statementDay >= 1 && data.statementDay <= 31))
+        && (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserCategory(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'name',
+          'color',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'name',
+          'description',
+          'color',
+          'iconId',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && isValidHexColor(data.color)
+        && (!('iconId' in data) || (
+          data.iconId is string
+          && data.iconId.size() >= 1
+          && data.iconId.size() <= 64
+          && data.iconId.matches('^[a-zA-Z0-9_\\-]+$')
+        ))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserFriend(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'name',
+          'logoId',
+          'color',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'name',
+          'logoId',
+          'color',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.logoId is string
+        && data.logoId.size() >= 1
+        && data.logoId.size() <= 64
+        && data.logoId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidHexColor(data.color)
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['username', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['username', 'uid', 'createdAt'])
+        && isValidUsername(data.username)
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminNote(data) {
+      return data.keys().hasAll(['userId', 'id', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'id', 'content', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.content is string
+        && data.content.size() <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserCard(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'presetId',
+          'kind',
+          'name',
+          'variantColor',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'presetId',
+          'kind',
+          'name',
+          'variantColor',
+          'creditLimit',
+          'billingCycleStartDay',
+          'billingCycleEndDay',
+          'statementDay',
+          'dueDay',
+          'linkedAppId',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.presetId is string
+        && data.presetId in ['credit-obsidian', 'credit-rose', 'credit-amber', 'debit-coral', 'debit-midnight', 'debit-emerald']
+        && data.kind in ['credit', 'debit']
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isValidHexColor(data.variantColor)
+        && (!('creditLimit' in data) || (data.creditLimit is number && data.creditLimit >= 0))
+        && (!('billingCycleStartDay' in data) || (data.billingCycleStartDay is number && data.billingCycleStartDay >= 1 && data.billingCycleStartDay <= 31))
+        && (!('billingCycleEndDay' in data) || (data.billingCycleEndDay is number && data.billingCycleEndDay >= 1 && data.billingCycleEndDay <= 31))
+        && (!('statementDay' in data) || (data.statementDay is number && data.statementDay >= 1 && data.statementDay <= 31))
+        && (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31))
+        && (!('linkedAppId' in data) || isValidId(data.linkedAppId))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutomationRule(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'type',
+          'tagName',
+          'iconId',
+          'amount',
+          'dayOfMonth',
+          'year',
+          'months',
+          'enabled',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'type',
+          'tagName',
+          'iconId',
+          'categoryId',
+          'sourceKind',
+          'sourceId',
+          'amount',
+          'dayOfMonth',
+          'year',
+          'months',
+          'enabled',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.type in ['inflow', 'outflow']
+        && data.tagName is string
+        && data.tagName.size() >= 1
+        && data.tagName.size() <= 100
+        && data.iconId is string
+        && data.iconId.size() >= 1
+        && data.iconId.size() <= 64
+        && data.iconId.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('categoryId' in data) || isValidId(data.categoryId))
+        && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
+        && (!('sourceId' in data) || isValidId(data.sourceId))
+        && data.amount is number
+        && data.amount >= 0
+        && data.dayOfMonth is number
+        && data.dayOfMonth >= 1
+        && data.dayOfMonth <= 31
+        && data.year is number
+        && data.year >= 1970
+        && data.year <= 2999
+        && data.months is list
+        && data.months.size() >= 1
+        && data.months.size() <= 12
+        && data.months[0] is number
+        && data.months[0] >= 1
+        && data.months[0] <= 12
+        && data.enabled is bool
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceBankTransaction(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'bankAppId',
+          'date',
+          'type',
+          'category',
+          'amount',
+          'delta',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'bankAppId',
+          'date',
+          'type',
+          'category',
+          'amount',
+          'delta',
+          'note',
+          'sourceKind',
+          'sourceId',
+          'paymentSourceAppId',
+          'pairedEntryId',
+          'dueDate',
+          'hidden',
+          'linkedCashflowTxId',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.bankAppId is string
+        && isValidId(data.bankAppId)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.type in ['inflow', 'outflow', 'adjustment']
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 60
+        && data.amount is number
+        && data.amount >= 0
+        && data.delta is number
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
+        && (!('sourceId' in data) || isValidId(data.sourceId))
+        && (!('paymentSourceAppId' in data) || isValidId(data.paymentSourceAppId))
+        && (!('pairedEntryId' in data) || isValidId(data.pairedEntryId))
+        && (!('dueDate' in data) || (
+          data.dueDate is string
+          && data.dueDate.size() == 10
+          && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        ))
+        && (!('hidden' in data) || data.hidden is bool)
+        && (!('linkedCashflowTxId' in data) || isValidId(data.linkedCashflowTxId))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. User Account Root Document (Owner-only + Verified Whitelisted Admin Directory Read)
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isWhitelistedAdminToken()) && isValidId(userId);
+      allow list: if isWhitelistedAdminToken();
+
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && isValidRoleAssignment(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && isValidRoleAssignment(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Profile
+          incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'updatedAt'])
+          // Action: Update Ledger Anchor / Overrides / Suppressed Salary Months / Default Savings / Reset
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'rootMonth',
+            'rootDate',
+            'rootBalance',
+            'manualOverrides',
+            'startingDates',
+            'suppressedSalaryMonths',
+            'suppressedAutomationSlots',
+            'defaultSavingsAppId',
+            'profile',
+            'updatedAt'
+          ])
+          // Action: Sync Verified Email / Phone Number / Whitelisted Role
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'phoneNumber',
+            'role',
+            'isAdmin',
+            'updatedAt'
+          ])
+          // Action: Full Account & Whitelisted Role Sync
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'phoneNumber',
+            'role',
+            'isAdmin',
+            'profile',
+            'rootMonth',
+            'rootDate',
+            'rootBalance',
+            'manualOverrides',
+            'startingDates',
+            'suppressedSalaryMonths',
+            'suppressedAutomationSlots',
+            'defaultSavingsAppId',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn()
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId);
+
+      // 5. Subcollection: Transactions
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming())
+          && incoming().id == transactionId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'description',
+            'type',
+            'amount',
+            'status',
+            'createdAt',
+            'salaryId',
+            'salaryEdited',
+            'sourceKind',
+            'sourceId',
+            'descriptionTags',
+            'hearted',
+            'hidden',
+            'isLoan',
+            'loanGroupId',
+            'loanInterestPct',
+            'cardId',
+            'paymentMethodAppId',
+            'isCardCreditCharge',
+            'cardPaymentForCardId',
+            'automationId',
+            'automationMonthKey',
+            'automationEdited',
+            'linkedFinanceTxId',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(transactionId)
+          && userExists(userId);
+      }
+
+      // 6. Subcollection: Salaries
+      match /salaries/{salaryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(salaryId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(salaryId)
+          && isValidSalaryConfig(incoming())
+          && incoming().id == salaryId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(salaryId)
+          && isValidSalaryConfig(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'dayOfMonth',
+            'amount',
+            'enabled',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(salaryId)
+          && userExists(userId);
+      }
+
+      // 7. Subcollection: Saved Apps
+      match /apps/{appId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(appId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(appId)
+          && isValidUserApp(incoming())
+          && incoming().id == appId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(appId)
+          && isValidUserApp(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind',
+            'name',
+            'color',
+            'presetId',
+            'creditLimit',
+            'statementDay',
+            'dueDay',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(appId)
+          && userExists(userId);
+      }
+
+      // 8. Subcollection: Custom Categories
+      match /categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidUserCategory(incoming())
+          && incoming().id == categoryId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidUserCategory(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'description',
+            'color',
+            'iconId',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && userExists(userId);
+      }
+
+      // 9. Subcollection: Saved Friends
+      match /friends/{friendId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(friendId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(friendId)
+          && isValidUserFriend(incoming())
+          && incoming().id == friendId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(friendId)
+          && isValidUserFriend(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'logoId',
+            'color',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(friendId)
+          && userExists(userId);
+      }
+
+      // 10. Subcollection: Admin Scratchpad Notes (Whitelisted Admin Token Only)
+      match /adminNotes/{noteId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidAdminNote(incoming())
+          && incoming().id == noteId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidAdminNote(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && userExists(userId);
+      }
+
+      // 11. Subcollection: Admin Card Management (Whitelisted Admin Token Only)
+      match /cards/{cardId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(cardId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(cardId)
+          && isValidUserCard(incoming())
+          && incoming().id == cardId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(cardId)
+          && isValidUserCard(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'presetId',
+            'kind',
+            'name',
+            'variantColor',
+            'creditLimit',
+            'billingCycleStartDay',
+            'billingCycleEndDay',
+            'statementDay',
+            'dueDay',
+            'linkedAppId',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(cardId)
+          && userExists(userId);
+      }
+
+      // 12. Subcollection: Admin Recurring Cashflow Automations (Whitelisted Admin Token Only)
+      match /automations/{automationId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(automationId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(automationId)
+          && isValidAutomationRule(incoming())
+          && incoming().id == automationId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(automationId)
+          && isValidAutomationRule(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'type',
+            'tagName',
+            'iconId',
+            'categoryId',
+            'sourceKind',
+            'sourceId',
+            'amount',
+            'dayOfMonth',
+            'year',
+            'months',
+            'enabled',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(automationId)
+          && userExists(userId);
+      }
+
+      // 13. Subcollection: Admin Finance Bank Transactions (Whitelisted Admin Token Only)
+      match /financeTransactions/{financeTxId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(financeTxId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(financeTxId)
+          && isValidFinanceBankTransaction(incoming())
+          && incoming().id == financeTxId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(financeTxId)
+          && isValidFinanceBankTransaction(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bankAppId',
+            'date',
+            'type',
+            'category',
+            'amount',
+            'delta',
+            'note',
+            'sourceKind',
+            'sourceId',
+            'paymentSourceAppId',
+            'pairedEntryId',
+            'dueDate',
+            'hidden',
+            'linkedCashflowTxId',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(financeTxId)
+          && userExists(userId);
+      }
+    }
+
+    // 10. Global Unique Username Reservations (Zero PII, Single-Doc Lookup Only)
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidUsername(username)
+        && isValidUsernameReservation(incoming())
+        && incoming().username == username
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isEmailVerified()
+        && isValidUsername(username)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "PesoLedger",
+  "description": "Personal cashflow ledger with cascading balances, chronological transaction tracking, trajectory visualization, and recurring cloning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

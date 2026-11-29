@@ -1,0 +1,554 @@
+import React, { useMemo, useRef, useState, useEffect } from 'react';
+import {
+  AppWindow,
+  ArrowUpDown,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  Tag,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  ComputedTransactionRow,
+  LowestBalanceInfo,
+  Transaction,
+  TransactionSourceKind,
+  UserApp,
+  UserCard,
+  UserCategory,
+  UserFriend,
+} from '../types/ledger';
+import { MiniCardArtwork } from '../utils/cardManagement';
+import { formatPeso } from '../utils/currency';
+import { getTodayDateKey } from '../utils/date';
+import {
+  formatShortDueDate,
+  rankPaymentPriorities,
+} from '../utils/paymentPriority';
+import {
+  CategoryLogoGlyph,
+  SKYBLUE_THEME_COLOR,
+  getEssentialById,
+  matchEssentialByName,
+} from '../utils/categoryEssentials';
+import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
+import { UserAppLogo } from '../utils/phAppsCatalog';
+
+type PayableSortMode = 'default' | 'nearest' | 'lowest';
+
+interface HomeDashboardProps {
+  userName: string;
+  currentOnHandBalance: number;
+  totalUnpaidDebt: number;
+  unpaidDebtCount: number;
+  unpaidOutflows: Transaction[];
+  lowestPoint?: LowestBalanceInfo | null;
+  apps: UserApp[];
+  categories: UserCategory[];
+  friends: UserFriend[];
+  cards?: UserCard[];
+  onOpenNewTransaction: () => void;
+}
+
+const SORT_LABELS: Record<PayableSortMode, string> = {
+  default: 'Default (Priority)',
+  nearest: 'Nearest Date',
+  lowest: 'Lowest Amount',
+};
+
+const SOURCE_KIND_LABEL: Record<TransactionSourceKind, string> = {
+  app: 'App',
+  category: 'Category',
+  friend: 'Friend',
+};
+
+function renderKindIcon(kind: TransactionSourceKind) {
+  if (kind === 'app') return <AppWindow className="w-3 h-3 shrink-0 text-slate-400" />;
+  if (kind === 'category') return <Tag className="w-3 h-3 shrink-0 text-slate-400" />;
+  return <Users className="w-3 h-3 shrink-0 text-slate-400" />;
+}
+
+export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+  userName,
+  currentOnHandBalance,
+  totalUnpaidDebt,
+  unpaidDebtCount,
+  unpaidOutflows,
+  lowestPoint = null,
+  apps,
+  categories,
+  friends,
+  cards = [],
+  onOpenNewTransaction,
+}) => {
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [sortMode, setSortMode] = useState<PayableSortMode>('default');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [sortMenuOpen]);
+
+  const appMap = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const friendMap = useMemo(() => new Map(friends.map((f) => [f.id, f])), [friends]);
+  const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+
+  const todayKey = getTodayDateKey();
+
+  // Strictly enforce future-only boundary (> todayKey) inside Future Payables
+  const futureOutflows = useMemo(
+    () => unpaidOutflows.filter((t) => Boolean(t.date) && t.date > todayKey),
+    [unpaidOutflows, todayKey]
+  );
+
+  const futureLowestPoint = useMemo(() => {
+    if (!lowestPoint || !lowestPoint.date || lowestPoint.date <= todayKey) return null;
+    return lowestPoint;
+  }, [lowestPoint, todayKey]);
+
+  const priorityRanked = useMemo(() => {
+    const asComputedRows: ComputedTransactionRow[] = futureOutflows.map((t) => ({
+      ...t,
+      monthKey: t.date.slice(0, 7),
+      runningBalance: 0,
+      isNegativeBalance: false,
+      isHidden: false,
+    }));
+    return rankPaymentPriorities({
+      rows: asComputedRows,
+      todayKey,
+      apps,
+      categories,
+      friends,
+    });
+  }, [futureOutflows, todayKey, apps, categories, friends]);
+
+  const highestAmountItem = useMemo(() => {
+    if (futureOutflows.length === 0) return null;
+    const sortedByAmount = [...futureOutflows].sort((a, b) => {
+      if (b.amount !== a.amount) return b.amount - a.amount;
+      const d = a.date.localeCompare(b.date);
+      if (d !== 0) return d;
+      return a.createdAt - b.createdAt;
+    });
+    const tx = sortedByAmount[0];
+    const match = priorityRanked.find((p) => p.row.id === tx.id);
+    return {
+      tx,
+      name: match?.payeeName || tx.description || 'Scheduled Payment',
+      formattedDate: formatShortDueDate(tx.date, true),
+    };
+  }, [futureOutflows, priorityRanked]);
+
+  const lowestAmountItem = useMemo(() => {
+    if (futureOutflows.length === 0) return null;
+    const sortedByLowest = [...futureOutflows].sort((a, b) => {
+      if (a.amount !== b.amount) return a.amount - b.amount;
+      const d = a.date.localeCompare(b.date);
+      if (d !== 0) return d;
+      return a.createdAt - b.createdAt;
+    });
+    const tx = sortedByLowest[0];
+    const match = priorityRanked.find((p) => p.row.id === tx.id);
+    return {
+      tx,
+      name: match?.payeeName || tx.description || 'Scheduled Payment',
+      formattedDate: formatShortDueDate(tx.date, true),
+    };
+  }, [futureOutflows, priorityRanked]);
+
+  const sortedPayables = useMemo(() => {
+    if (sortMode === 'default') {
+      return priorityRanked.map((p) => p.row as Transaction);
+    }
+
+    const list = [...futureOutflows];
+    if (list.length <= 1) return list;
+
+    if (sortMode === 'nearest') {
+      return list.sort((a, b) => {
+        const d = a.date.localeCompare(b.date);
+        if (d !== 0) return d;
+        if (a.amount !== b.amount) return a.amount - b.amount;
+        return a.createdAt - b.createdAt;
+      });
+    }
+
+    return list.sort((a, b) => {
+      if (a.amount !== b.amount) return a.amount - b.amount;
+      const d = a.date.localeCompare(b.date);
+      if (d !== 0) return d;
+      return a.createdAt - b.createdAt;
+    });
+  }, [futureOutflows, priorityRanked, sortMode]);
+
+  const resolvePayableTagAndLogo = (tx: Transaction) => {
+    if (!tx.sourceKind || !tx.sourceId) {
+      if (tx.cardId) {
+        const card = cardMap.get(tx.cardId);
+        if (card) {
+          return {
+            tag: card.name,
+            logo: (
+              <span className="w-8 h-8 flex items-center justify-center shrink-0">
+                <MiniCardArtwork presetId={card.presetId} className="w-8 h-6" />
+              </span>
+            ),
+          };
+        }
+      }
+      return null;
+    }
+
+    if (tx.sourceKind === 'app') {
+      const app = appMap.get(tx.sourceId);
+      if (!app) return { tag: SOURCE_KIND_LABEL.app, logo: null };
+      return {
+        tag: app.name,
+        logo: (
+          <UserAppLogo
+            app={app}
+            sizeClass="w-8 h-8 rounded-lg"
+            textClass="text-[10px] font-bold"
+          />
+        ),
+      };
+    }
+
+    if (tx.sourceKind === 'friend') {
+      const friend = friendMap.get(tx.sourceId);
+      if (!friend) return { tag: SOURCE_KIND_LABEL.friend, logo: null };
+      return {
+        tag: friend.name,
+        logo: <FunnyHumanAvatar logoId={friend.logoId} className="w-8 h-8 shrink-0" />,
+      };
+    }
+
+    const cat = categoryMap.get(tx.sourceId);
+    if (!cat) return { tag: SOURCE_KIND_LABEL.category, logo: null };
+    const matched = getEssentialById(cat.iconId) ?? matchEssentialByName(cat.name);
+    return {
+      tag: cat.name,
+      logo: matched ? (
+        <span className="relative w-8 h-8 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
+          <svg viewBox="0 0 28 28" className="absolute inset-0 w-full h-full">
+            <rect width="28" height="28" rx="8" fill={SKYBLUE_THEME_COLOR} />
+          </svg>
+          <CategoryLogoGlyph
+            iconId={matched.id}
+            categoryName={cat.name}
+            className="relative w-4 h-4 text-white"
+          />
+        </span>
+      ) : null,
+    };
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Main Floating Liquid Glass Home Sheet */}
+      <section className="rounded-[28px] lg-sheet lg-refract-edge p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3 px-0.5">
+          <h1 className="text-lg sm:text-xl font-semibold tracking-[-0.02em] text-[#525866] shrink-0">
+            Home
+          </h1>
+          {userName.trim() && (
+            <span className="text-sm sm:text-base font-semibold tracking-[-0.01em] text-[#31b5ff] text-right truncate">
+              {userName.trim()}
+            </span>
+          )}
+        </div>
+
+        {/* Frosted glass recessed container */}
+        <div className="rounded-2xl lg-inset p-3.5 sm:p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Savings Tile (Refractive Bright Sky Glass) */}
+            <div className="rounded-2xl lg-tile-sky p-4 sm:p-5 min-h-[116px] flex flex-col">
+              <span className="text-xs font-semibold text-[#31b5ff]">
+                Savings
+              </span>
+              <div className="flex-1 flex items-center justify-center py-1">
+                <span
+                  className={`tabular-nums text-2xl sm:text-3xl font-bold tracking-[-0.02em] ${
+                    currentOnHandBalance < 0 ? 'text-[#ff0000]' : 'text-[#525866]'
+                  }`}
+                >
+                  {formatPeso(currentOnHandBalance)}
+                </span>
+              </div>
+            </div>
+
+            {/* Debt Tile (Refractive iOS Coral-Red Glass — opens Future Payables) */}
+            <button
+              type="button"
+              onClick={() => {
+                setSortMenuOpen(false);
+                setSortMode('default');
+                setDebtModalOpen(true);
+              }}
+              className="rounded-2xl lg-tile-crimson p-4 sm:p-5 min-h-[116px] flex flex-col justify-between text-left cursor-pointer"
+            >
+              <span className="text-xs font-semibold text-white/95 text-right w-full">
+                Debt
+              </span>
+              <div className="text-center py-1 w-full">
+                <span className="tabular-nums text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-white">
+                  {formatPeso(totalUnpaidDebt)}
+                </span>
+              </div>
+              <span className="text-xs text-white/90 text-center w-full truncate">
+                {unpaidDebtCount} {unpaidDebtCount === 1 ? 'entry' : 'entries'}
+                {futureLowestPoint && futureLowestPoint.balance < 0
+                  ? (() => {
+                      const lowestDate = formatShortDueDate(futureLowestPoint.date, false);
+                      return ` · Deficit ${formatPeso(futureLowestPoint.balance)}${
+                        lowestDate ? ` (${lowestDate})` : ''
+                      }`;
+                    })()
+                  : ''}
+              </span>
+            </button>
+          </div>
+
+          {/* Full-width Vibrant iOS Blue Pill + CTA */}
+          <button
+            type="button"
+            aria-label="New transaction"
+            onClick={onOpenNewTransaction}
+            className="w-full min-h-[48px] h-12 sm:h-13 px-6 rounded-full lg-btn-primary font-semibold text-base flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span className="text-xl leading-none font-semibold">+</span>
+            <span>New transaction</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Future Payables Liquid Glass Modal */}
+      {debtModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="future-payables-title"
+          onClick={() => setDebtModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-xl max-h-[88vh] flex flex-col rounded-t-[30px] sm:rounded-[28px] lg-sheet overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sm:hidden w-10 h-1 bg-[rgba(130,138,152,0.22)] rounded-full mx-auto mt-3 shrink-0" />
+
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[rgba(130,138,152,0.14)] shrink-0">
+              <h2
+                id="future-payables-title"
+                className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#ff0000]"
+              >
+                Future Payables
+              </h2>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {/* Sort Button + Dropdown */}
+                <div className="relative" ref={sortMenuRef}>
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={sortMenuOpen}
+                    onClick={() => setSortMenuOpen((prev) => !prev)}
+                    className="h-10 px-3.5 rounded-[14px] lg-glass-control text-xs font-semibold text-[#525866] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#31b5ff] shrink-0" />
+                    <span className="hidden sm:inline">{SORT_LABELS[sortMode]}</span>
+                    <span className="sm:hidden">Sort</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#808796] shrink-0" />
+                  </button>
+
+                  {sortMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-1.5 w-48 rounded-2xl lg-popover z-30 py-1 overflow-hidden"
+                    >
+                      {(
+                        [
+                          { id: 'default', label: 'Default (Priority)' },
+                          { id: 'nearest', label: 'Nearest Date' },
+                          { id: 'lowest', label: 'Lowest Amount' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sortMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setSortMode(opt.id);
+                              setSortMenuOpen(false);
+                            }}
+                            className={`w-full px-3.5 py-2.5 text-left text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[rgba(49,181,255,0.10)] text-[#31b5ff] font-semibold'
+                                : 'text-[#808796] hover:bg-white/60 hover:text-[#525866]'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 text-[#31b5ff] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Close payables window"
+                  onClick={() => setDebtModalOpen(false)}
+                  className="w-10 h-10 flex items-center justify-center rounded-full lg-glass-control text-[#808796] hover:text-[#525866] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Pinned Minimalist Highlight Cards */}
+            {(sortedPayables.length > 0 || (futureLowestPoint && futureLowestPoint.balance < 0)) && (
+              <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-[rgba(130,138,152,0.14)] shrink-0">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {/* Card 1: Highest Amount */}
+                  {highestAmountItem && (
+                    <div className="rounded-2xl lg-card p-3.5">
+                      <div className="text-xs font-medium text-[#808796]">
+                        Highest amount
+                      </div>
+                      <p className="text-sm font-semibold text-[#525866] truncate mt-1.5">
+                        {highestAmountItem.name}
+                      </p>
+                      <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                        <span className="text-xs tabular-nums text-[#808796]">
+                          {highestAmountItem.formattedDate}
+                        </span>
+                        <span className="text-sm tabular-nums font-bold text-[#ff0000] shrink-0">
+                          {formatPeso(highestAmountItem.tx.amount)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Card 2: Lowest Amount to Pay */}
+                  {lowestAmountItem && (
+                    <div className="rounded-2xl lg-card p-3.5">
+                      <div className="text-xs font-medium text-[#808796]">
+                        Lowest amount to pay
+                      </div>
+                      <p className="text-sm font-semibold text-[#525866] truncate mt-1.5">
+                        {lowestAmountItem.name}
+                      </p>
+                      <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                        <span className="text-xs tabular-nums text-[#808796]">
+                          {lowestAmountItem.formattedDate}
+                        </span>
+                        <span className="text-sm tabular-nums font-bold text-[#ff0000] shrink-0">
+                          {formatPeso(lowestAmountItem.tx.amount)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Card 3: Highest Deficit Day (Strictly Future Only) */}
+                  <div className="rounded-2xl lg-card p-3.5">
+                    <div className="text-xs font-medium text-[#808796]">
+                      Highest deficit day
+                    </div>
+                    <p className="text-sm font-semibold text-[#525866] truncate mt-1.5">
+                      {futureLowestPoint && futureLowestPoint.balance < 0
+                        ? futureLowestPoint.label
+                        : 'No deficit'}
+                    </p>
+                    <div className="flex items-baseline justify-between gap-2 mt-1.5">
+                      <span className="text-xs tabular-nums text-[#808796]">
+                        {futureLowestPoint
+                          ? formatShortDueDate(futureLowestPoint.date, true)
+                          : 'Future'}
+                      </span>
+                      <span
+                        className={`text-sm tabular-nums font-bold shrink-0 ${
+                          futureLowestPoint && futureLowestPoint.balance < 0
+                            ? 'text-[#ff0000]'
+                            : 'text-emerald-600'
+                        }`}
+                      >
+                        {formatPeso(futureLowestPoint ? futureLowestPoint.balance : 0)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Main Scrollable List */}
+            <div className="px-5 sm:px-6 py-2 overflow-y-auto flex-1">
+              {sortedPayables.length === 0 ? (
+                <div className="py-12 text-center">
+                  <p className="text-xs sm:text-sm font-medium text-slate-400">empty</p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {sortedPayables.map((tx) => {
+                    const resolved = resolvePayableTagAndLogo(tx);
+                    const displayName = tx.description?.trim() || resolved?.tag || 'Scheduled Payment';
+                    return (
+                      <li
+                        key={tx.id}
+                        className="py-3.5 flex items-center justify-between gap-3.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {resolved?.logo ?? (
+                            <span className="w-8 h-8 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center text-slate-400 shrink-0">
+                              <CalendarClock className="w-4 h-4" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-gray-800 truncate">
+                              {displayName}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              <span className="text-xs font-mono tabular-nums text-slate-400">
+                                {formatShortDueDate(tx.date, true)}
+                              </span>
+                              {resolved?.tag && tx.sourceKind && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200/90 bg-white text-slate-600 text-[11px] font-medium">
+                                  {renderKindIcon(tx.sourceKind)}
+                                  <span>{resolved.tag}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span className="text-sm font-mono tabular-nums font-bold text-[#ff0000] shrink-0">
+                          {formatPeso(tx.amount)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

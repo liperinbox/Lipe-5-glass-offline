@@ -1,0 +1,678 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   lipe OFFICIAL BRAND SYSTEM & APPLE iOS LIQUID GLASS (PURE LIGHT MODE)
+   App name: lipe (always lowercase)
+   Main colors: #31b5ff (blue), #ff0000 (red), #ffffff (white)
+   Secondary colors: super light grays — strictly NO harsh dark colors or black
+   ========================================================================== */
+
+@theme {
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-poppins: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Official lipe brand tokens */
+  --color-lipe-blue: #31b5ff;
+  --color-lipe-red: #ff0000;
+  --color-lipe-white: #ffffff;
+
+  /* System-wide soft neutral gray scale — eliminates harsh dark colors & black */
+  --color-black: #525866;
+  --color-slate-950: #4c5260;
+  --color-slate-900: #525866;
+  --color-slate-800: #5e6574;
+  --color-slate-700: #6c7382;
+  --color-slate-600: #777e8d;
+  --color-slate-500: #888f9e;
+  --color-slate-400: #a1a7b4;
+  --color-slate-300: #d7dbe3;
+  --color-slate-200: #e7e9ef;
+  --color-slate-100: #f3f4f7;
+  --color-slate-50: #f8f9fb;
+
+  --color-gray-950: #4c5260;
+  --color-gray-900: #525866;
+  --color-gray-800: #5e6574;
+  --color-gray-700: #6c7382;
+  --color-gray-600: #777e8d;
+  --color-gray-500: #888f9e;
+  --color-gray-400: #a1a7b4;
+  --color-gray-300: #d7dbe3;
+  --color-gray-200: #e7e9ef;
+  --color-gray-100: #f3f4f7;
+  --color-gray-50: #f8f9fb;
+}
+
+:root {
+  --lipe-blue: #31b5ff;
+  --lipe-blue-hover: #18A4F5;
+  --lipe-blue-tint: rgba(49, 181, 255, 0.12);
+  --lipe-red: #ff0000;
+  --lipe-red-hover: #E60000;
+  --lipe-red-tint: rgba(255, 0, 0, 0.08);
+  --lipe-white: #ffffff;
+  --lipe-canvas: #f7f8fa;
+  --lipe-canvas-alt: #f3f5f8;
+  --lipe-text-primary: #525866;
+  --lipe-text-secondary: #808796;
+  --lipe-divider: rgba(130, 138, 152, 0.14);
+}
+
+@layer base {
+  html {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: light only;
+    background-color: #ffffff;
+    color: #525866;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: #ffffff;
+    color: #525866;
+    font-weight: 400;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-display {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #525866;
+  }
+
+  button, input, textarea, select {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-poppins {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   LIQUID GLASS SURFACES & LUMINOUS CONTROLS — lipe STUDIO WHITE PALETTE
+   ========================================================================== */
+
+/* High-Key Liquid Glass Studio White Canvas (pure studio white + soft alabaster depth) */
+.lg-canvas {
+  background:
+    radial-gradient(1200px 680px at 50% -8%, #ffffff 0%, rgba(255, 255, 255, 0.92) 52%, transparent 78%),
+    radial-gradient(940px 640px at 8% 88%, rgba(242, 244, 248, 0.72) 0%, transparent 72%),
+    radial-gradient(960px 640px at 94% 18%, rgba(244, 246, 249, 0.68) 0%, transparent 74%),
+    linear-gradient(180deg, #ffffff 0%, #fafbfc 55%, #f6f7f9 100%);
+}
+
+/* Primary Floating Clear Frosted Liquid Glass Sheet */
+.lg-sheet {
+  position: relative;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.11),
+    0 10px 32px rgba(100, 110, 130, 0.06),
+    inset 0 1px 1.5px rgba(255, 255, 255, 1);
+}
+
+/* Secondary Clear Frosted Liquid Glass Card */
+.lg-card {
+  position: relative;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.11),
+    0 8px 26px rgba(100, 110, 130, 0.055),
+    inset 0 1px 1.5px rgba(255, 255, 255, 1);
+}
+
+/* Soft Super-Light-Gray Luminous Inset Well */
+.lg-inset {
+  background: rgba(247, 248, 250, 0.76);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(130, 138, 152, 0.11);
+  box-shadow:
+    inset 0 1px 2px rgba(100, 110, 130, 0.03),
+    0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Secondary Clear White Liquid Glass Control / Button */
+.lg-glass-control,
+.lg-btn-secondary {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  color: #525866;
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.09),
+    0 4px 16px rgba(100, 110, 130, 0.06),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98);
+  transition:
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
+}
+
+.lg-btn-secondary {
+  border-radius: 14px;
+  min-height: 44px;
+  font-weight: 600;
+  color: #31b5ff;
+}
+
+.lg-glass-control:hover:not(:disabled),
+.lg-btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(49, 181, 255, 0.22),
+    0 6px 20px rgba(100, 110, 130, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 1);
+}
+
+.lg-glass-control:active:not(:disabled),
+.lg-btn-secondary:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Primary Vibrant lipe Blue (#31b5ff) Pill CTA Button (Strictly No Dark Buttons) */
+.lg-btn-primary,
+.lg-cta-dark {
+  background: #31b5ff;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-weight: 600;
+  box-shadow:
+    0 4px 16px rgba(49, 181, 255, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transition:
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.lg-btn-primary:hover:not(:disabled),
+.lg-cta-dark:hover:not(:disabled) {
+  background: #18A4F5;
+  box-shadow:
+    0 6px 20px rgba(49, 181, 255, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.lg-btn-primary:active:not(:disabled),
+.lg-cta-dark:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Soft Tinted lipe Blue Pill Button */
+.lg-btn-tinted {
+  background: rgba(49, 181, 255, 0.13);
+  color: #31b5ff;
+  border: 1px solid transparent;
+  font-weight: 600;
+  transition:
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    background-color 0.2s ease;
+}
+
+.lg-btn-tinted:hover:not(:disabled) {
+  background: rgba(49, 181, 255, 0.20);
+}
+
+.lg-btn-tinted:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Floating Liquid Glass Bottom Dock */
+.lg-dock {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.09),
+    0 12px 36px rgba(100, 110, 130, 0.09),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 1px rgba(130, 138, 152, 0.05);
+}
+
+/* Refractive Liquid Glass Sliding Navigation Capsule (Layer 1: Luminous Water-Droplet Body) */
+.lg-nav-glass-lens {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(247, 252, 255, 0.78) 54%,
+    rgba(255, 255, 255, 0.92) 100%
+  );
+  backdrop-filter: blur(18px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(18px) saturate(190%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow:
+    /* Crisp top & bottom specular dome rim */
+    inset 0 1.5px 2px rgba(255, 255, 255, 1),
+    inset 0 -1.5px 2.5px rgba(255, 255, 255, 0.94),
+    /* Delicate prismatic chromatic refraction along curved left & right capsule arcs */
+    inset 3px 0 5px rgba(49, 181, 255, 0.28),
+    inset -3px 0 5px rgba(255, 0, 0, 0.13),
+    /* Subtle luminous outer glass contour & airy floating lift */
+    0 0 0 1px rgba(49, 181, 255, 0.16),
+    0 6px 20px rgba(49, 181, 255, 0.15),
+    0 2px 8px rgba(130, 145, 168, 0.08);
+}
+
+/* Refractive Liquid Glass Optical Rim Overlay (Layer 2: Curved Perimeter Specular & Chromatic Edge Lens) */
+.lg-nav-glass-rim {
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.lg-nav-glass-rim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 5px;
+  backdrop-filter: blur(2.5px) saturate(215%) brightness(1.06);
+  -webkit-backdrop-filter: blur(2.5px) saturate(215%) brightness(1.06);
+  background: linear-gradient(
+    105deg,
+    rgba(49, 181, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.92) 26%,
+    rgba(255, 255, 255, 0.45) 52%,
+    rgba(255, 255, 255, 0.88) 76%,
+    rgba(255, 0, 0, 0.22) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.lg-nav-glass-rim::after {
+  content: "";
+  position: absolute;
+  inset: 2px 12px auto 12px;
+  height: 36%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.0) 100%
+  );
+  pointer-events: none;
+}
+
+/* Selection — Clear White Liquid Lens */
+.lg-lens {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 1);
+  box-shadow:
+    0 0 0 1px rgba(49, 181, 255, 0.16),
+    0 4px 14px rgba(49, 181, 255, 0.10),
+    inset 0 1px 1px rgba(255, 255, 255, 1);
+  transition:
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    background-color 0.2s ease;
+}
+
+.lg-lens:active {
+  transform: scale(0.96);
+}
+
+/* Segmented Liquid Glass Track */
+.lg-segment-track {
+  background: rgba(242, 244, 247, 0.85);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.08),
+    inset 0 1px 2px rgba(100, 110, 130, 0.05),
+    0 4px 14px rgba(100, 110, 130, 0.04);
+}
+
+/* Refractive Brand Sky Glass Tile (Home Savings — #31b5ff & White) */
+.lg-tile-sky {
+  background: linear-gradient(
+    145deg,
+    rgba(49, 181, 255, 0.15) 0%,
+    rgba(235, 248, 255, 0.82) 55%,
+    rgba(255, 255, 255, 0.92) 100%
+  );
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(49, 181, 255, 0.16),
+    0 8px 28px rgba(49, 181, 255, 0.10),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98);
+}
+
+/* Refractive Brand Red Glass Tile (Home Debt — #ff0000 & Luminous Specular Edge) */
+.lg-tile-crimson {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 26, 26, 0.94) 0%,
+    rgba(255, 0, 0, 0.90) 56%,
+    rgba(238, 0, 0, 0.94) 100%
+  );
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 224, 224, 0.52);
+  box-shadow:
+    0 8px 26px rgba(255, 0, 0, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  transition:
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    filter 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.lg-tile-crimson:hover {
+  filter: brightness(1.03);
+  box-shadow:
+    0 12px 30px rgba(255, 0, 0, 0.30),
+    inset 0 1px 1px rgba(255, 255, 255, 0.52);
+}
+
+.lg-tile-crimson:active {
+  transform: scale(0.96);
+}
+
+/* Raised Liquid Glass Center Home Orb (Official lipe Blue #31b5ff) */
+.lg-home-orb {
+  background: linear-gradient(
+    155deg,
+    #63cbff 0%,
+    #31b5ff 55%,
+    #18a4f5 100%
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.55),
+    0 8px 22px rgba(49, 181, 255, 0.36),
+    0 0 0 3px rgba(255, 255, 255, 0.92);
+  transition: transform 0.18s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.2s ease;
+}
+
+.lg-home-orb-idle {
+  background: linear-gradient(155deg, #ffffff 0%, #f8fbff 100%);
+  border: 1.5px solid #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.12),
+    inset 0 1px 1px rgba(255, 255, 255, 1),
+    0 6px 18px rgba(100, 110, 130, 0.08),
+    0 0 0 3px #ffffff;
+  transition: transform 0.18s cubic-bezier(0.25, 1, 0.5, 1), background-color 0.2s ease;
+}
+
+/* Liquid Glass Popover & Modal Sheets (Airy Pure White + Super Light Gray Frosted Scrim) */
+.lg-popover {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.10),
+    0 14px 40px rgba(100, 110, 130, 0.10),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98);
+}
+
+[role="dialog"].fixed.inset-0 {
+  background-color: rgba(244, 246, 250, 0.58) !important;
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+}
+
+[role="dialog"].fixed.inset-0 > div {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(130, 138, 152, 0.10),
+    0 18px 50px rgba(100, 110, 130, 0.10),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98);
+}
+
+/* Luminous White Specular Rim Edge Highlight */
+.lg-refract-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.40) 45%,
+    rgba(255, 255, 255, 0.28) 70%,
+    rgba(255, 255, 255, 0.92) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Subtle Super-Light-Gray Hairline Divider Utility */
+.ios-divider {
+  border-color: rgba(130, 138, 152, 0.14);
+}
+
+/* Custom Subtle Super-Light-Gray Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(247, 248, 250, 0.7);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 167, 180, 0.45);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(136, 143, 158, 0.65);
+}
+
+/* Cashflow inline copy: two-row parting + bubble-born emergence */
+@keyframes cashflow-part-above {
+  0% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-3.5px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes cashflow-part-below {
+  0% {
+    transform: translateY(-16px);
+  }
+  48% {
+    transform: translateY(4px);
+  }
+  78% {
+    transform: translateY(-0.5px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes cashflow-bubble-row-glow {
+  0% {
+    background-color: rgba(49, 181, 255, 0.20);
+    box-shadow: inset 0 0 0 1px rgba(49, 181, 255, 0.42), 0 8px 20px -8px rgba(49, 181, 255, 0.30);
+  }
+  32% {
+    background-color: rgba(49, 181, 255, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(49, 181, 255, 0.48), 0 6px 18px -8px rgba(49, 181, 255, 0.24);
+  }
+  65% {
+    background-color: rgba(49, 181, 255, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(49, 181, 255, 0.20), 0 0 0 0 rgba(49, 181, 255, 0);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 0 rgba(49, 181, 255, 0), 0 0 0 0 rgba(49, 181, 255, 0);
+  }
+}
+
+@keyframes cashflow-bubble-cell-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.86, 0.32);
+  }
+  44% {
+    opacity: 1;
+    transform: translateY(1.5px) scale(1.015, 1.11);
+  }
+  72% {
+    opacity: 1;
+    transform: translateY(-0.5px) scale(0.996, 0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+.cashflow-copy-part-above {
+  animation: cashflow-part-above 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cashflow-copy-part-below {
+  animation: cashflow-part-below 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+tr.cashflow-row-bubble-born {
+  position: relative;
+  z-index: 5;
+  animation: cashflow-bubble-row-glow 1550ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+tr.cashflow-row-bubble-born > td {
+  transform-origin: center top;
+  animation: cashflow-bubble-cell-pop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 45ms both;
+}
+
+@keyframes cashflow-mobile-seam-open {
+  0% {
+    grid-template-rows: 0fr;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  65% {
+    grid-template-rows: 1fr;
+  }
+  100% {
+    grid-template-rows: 1fr;
+  }
+}
+
+.cashflow-mobile-bubble-born {
+  display: grid;
+  grid-template-rows: 1fr;
+  transform-origin: center top;
+  animation:
+    cashflow-mobile-seam-open 340ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    cashflow-bubble-row-glow 1550ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cashflow-mobile-bubble-born > .cashflow-mobile-bubble-inner {
+  min-height: 0;
+  overflow: hidden;
+  transform-origin: center top;
+  animation: cashflow-bubble-cell-pop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 45ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cashflow-copy-part-above,
+  .cashflow-copy-part-below,
+  tr.cashflow-row-bubble-born > td,
+  .cashflow-mobile-bubble-born > .cashflow-mobile-bubble-inner {
+    animation: none !important;
+  }
+
+  tr.cashflow-row-bubble-born,
+  .cashflow-mobile-bubble-born {
+    animation: cashflow-bubble-row-glow 1100ms ease-out both;
+  }
+}
+
+/* Cashflow row drag-and-drop: smooth drop-gap preview & landing settle highlight */
+.cashflow-drag-gap-before {
+  transform: translateY(6px);
+  box-shadow: inset 0 2.5px 0 0 #31b5ff;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.cashflow-drag-gap-after {
+  transform: translateY(-6px);
+  box-shadow: inset 0 -2.5px 0 0 #31b5ff;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+tr.cashflow-drag-gap-before > td {
+  box-shadow: inset 0 2.5px 0 0 #31b5ff;
+}
+
+tr.cashflow-drag-gap-after > td {
+  box-shadow: inset 0 -2.5px 0 0 #31b5ff;
+}
+
+.cashflow-drag-settle {
+  animation: cashflow-bubble-row-glow 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cashflow-drag-gap-before,
+  .cashflow-drag-gap-after {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .cashflow-drag-settle {
+    animation: cashflow-bubble-row-glow 800ms ease-out both;
+  }
+}

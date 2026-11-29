@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+  <rect x="8" y="8" width="496" height="496" rx="104" stroke="#E0F4FF" stroke-width="16"/>
+  <!-- 'l' stem -->
+  <rect x="46" y="138" width="44" height="214" rx="5" fill="#31B5FF"/>
+  <!-- 'i' stem -->
+  <rect x="114" y="196" width="44" height="156" rx="5" fill="#31B5FF"/>
+  <!-- overlapping sky-blue and red dots over 'i' -->
+  <circle cx="127" cy="152" r="25" fill="#31B5FF"/>
+  <circle cx="151" cy="152" r="25" fill="#FF0000"/>
+  <!-- 'p' stem and bowl -->
+  <rect x="182" y="196" width="42" height="216" rx="5" fill="#31B5FF"/>
+  <circle cx="246" cy="274" r="74" fill="#31B5FF"/>
+  <circle cx="246" cy="274" r="34" fill="#FFFFFF"/>
+  <!-- 'e' bowl -->
+  <circle cx="394" cy="274" r="74" fill="#31B5FF"/>
+  <circle cx="394" cy="274" r="33" fill="#FFFFFF"/>
+  <rect x="336" y="256" width="132" height="28" fill="#31B5FF"/>
+  <rect x="394" y="284" width="80" height="24" fill="#FFFFFF"/>
+</svg>

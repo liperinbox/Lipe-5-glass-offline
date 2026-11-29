@@ -1,0 +1,1012 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account root document storing profile, ledger anchor settings, manual month overrides, and suppressed salary months.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account email address (PII, owner-only).",
+          "maxLength": 320
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Verified account phone number in E.164 format (PII, owner-only).",
+          "maxLength": 32,
+          "pattern": "^(\\+[1-9]\\d{6,14})?$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Assigned access role for the user account (server/rules-enforced via admin email whitelist).",
+          "enum": ["admin", "user"]
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "Whether the authenticated user holds verified admin privileges."
+        },
+        "profile": {
+          "type": "object",
+          "description": "User profile display settings (name, optional unique username, logoId, logoColor)."
+        },
+        "rootMonth": {
+          "type": "string",
+          "description": "Earliest anchor month in YYYY-MM format or empty string when uninitialized.",
+          "maxLength": 7,
+          "pattern": "^(\\d{4}-\\d{2})?$"
+        },
+        "rootDate": {
+          "type": "string",
+          "description": "Optional root anchor date in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "rootBalance": {
+          "type": "number",
+          "description": "Starting balance at the root anchor month."
+        },
+        "manualOverrides": {
+          "type": "object",
+          "description": "Map of YYYY-MM month keys to manual starting balance overrides."
+        },
+        "startingDates": {
+          "type": "object",
+          "description": "Map of YYYY-MM month keys to YYYY-MM-DD starting dates."
+        },
+        "suppressedSalaryMonths": {
+          "type": "array",
+          "description": "List of suppressed salary occurrence keys (salaryId:YYYY-MM), capped at 500."
+        },
+        "suppressedAutomationSlots": {
+          "type": "array",
+          "description": "List of suppressed automation occurrence keys (automationId:YYYY-MM), capped at 500."
+        },
+        "defaultSavingsAppId": {
+          "type": "string",
+          "description": "Optional default savings bank UserApp ID synced with main Cashflow Current and Future Savings.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user account document was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "profile",
+        "rootMonth",
+        "rootBalance",
+        "manualOverrides",
+        "startingDates",
+        "suppressedSalaryMonths",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "A single chronological cashflow inflow or outflow transaction belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Transaction unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "description": {
+          "type": "string",
+          "description": "Transaction label or note.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "type": {
+          "type": "string",
+          "description": "Cashflow direction.",
+          "enum": ["inflow", "outflow"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative transaction amount."
+        },
+        "status": {
+          "type": "string",
+          "description": "Transaction settlement status.",
+          "enum": ["confirmed", "pending", "missed"]
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client ordering epoch milliseconds for stable same-day ordering."
+        },
+        "salaryId": {
+          "type": "string",
+          "description": "Optional linked salary config ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "salaryEdited": {
+          "type": "boolean",
+          "description": "Whether an auto-generated salary row was manually edited."
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Linked entity kind.",
+          "enum": ["app", "category", "friend"]
+        },
+        "sourceId": {
+          "type": "string",
+          "description": "Linked entity ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "descriptionTags": {
+          "type": "array",
+          "description": "Optional canonical tag keys (app:<id>, category:<id>, friend:<id>) attached inside Description.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "maxItems": 50
+        },
+        "hearted": {
+          "type": "boolean",
+          "description": "Whether the user hearted/highlighted this transaction row."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "Whether the user hid this transaction from running balance and totals calculations."
+        },
+        "isLoan": {
+          "type": "boolean",
+          "description": "Whether this transaction is a loan disbursement or installment repayment."
+        },
+        "loanGroupId": {
+          "type": "string",
+          "description": "Shared ID linking a loan inflow and its installment due date outflows.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loanInterestPct": {
+          "type": "number",
+          "description": "Optional non-negative interest percentage applied to a loan installment."
+        },
+        "cardId": {
+          "type": "string",
+          "description": "Optional ID of the admin Card used for this transaction.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paymentMethodAppId": {
+          "type": "string",
+          "description": "Optional ID of the Savings Bank or Loan/Debt UserApp used as payment method.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCardCreditCharge": {
+          "type": "boolean",
+          "description": "Whether this expense was charged to a Credit Card and deferred from cash deduction."
+        },
+        "cardPaymentForCardId": {
+          "type": "string",
+          "description": "Optional Credit Card ID paid down by this cash/bank outflow.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "automationId": {
+          "type": "string",
+          "description": "Optional linked admin AutomationRule ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "automationMonthKey": {
+          "type": "string",
+          "description": "Canonical YYYY-MM schedule slot for an automation occurrence.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "automationEdited": {
+          "type": "boolean",
+          "description": "Whether an auto-generated automation row was manually edited."
+        },
+        "linkedFinanceTxId": {
+          "type": "string",
+          "description": "Optional linked FinanceBankTransaction ID for bidirectional Finance and Cashflow sync.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when transaction was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when transaction was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "date",
+        "description",
+        "type",
+        "amount",
+        "status",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "SalaryConfig": {
+      "title": "SalaryConfig",
+      "description": "Recurring monthly salary schedule belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Salary rule unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Salary rule label.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "dayOfMonth": {
+          "type": "number",
+          "description": "Payday day of month (1 to 31)."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative recurring salary amount."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether automatic future month generation is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when salary rule was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when salary rule was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "dayOfMonth",
+        "amount",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserApp": {
+      "title": "UserApp",
+      "description": "Saved Savings or Debt app account belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Saved app unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Account classification.",
+          "enum": ["savings", "debt"]
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the app or bank account.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "presetId": {
+          "type": "string",
+          "description": "Optional catalog preset ID.",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creditLimit": {
+          "type": "number",
+          "description": "Optional credit limit for debt accounts."
+        },
+        "statementDay": {
+          "type": "number",
+          "description": "Optional statement day (1-31) for debt accounts."
+        },
+        "dueDay": {
+          "type": "number",
+          "description": "Optional payment due day (1-31) for debt accounts."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when app was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when app was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "kind",
+        "name",
+        "color",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "UserCategory": {
+      "title": "UserCategory",
+      "description": "Custom transaction category belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Category unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Category display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional category description.",
+          "maxLength": 300
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "iconId": {
+          "type": "string",
+          "description": "Optional essential category icon ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when category was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when category was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "color",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "UserFriend": {
+      "title": "UserFriend",
+      "description": "Saved friend contact belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Friend unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Friend display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "logoId": {
+          "type": "string",
+          "description": "Avatar logo ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friend was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friend was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "logoId",
+        "color",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique lowercase username reservation mapping @username handles to owner Firebase Auth UIDs.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Lowercase unique username without @ prefix.",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]{3,24}$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when username was claimed."
+        }
+      },
+      "required": [
+        "username",
+        "uid",
+        "createdAt"
+      ]
+    },
+    "AdminNote": {
+      "title": "AdminNote",
+      "description": "Private cloud scratchpad note accessible strictly to verified whitelisted administrators.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Note document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "description": "Plain-text admin notepad content.",
+          "maxLength": 10000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserCard": {
+      "title": "UserCard",
+      "description": "Admin-only manually added Credit or Debit card linked to existing accounts or credit billing cycles.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Card unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "presetId": {
+          "type": "string",
+          "description": "Card theme preset identifier.",
+          "enum": ["credit-obsidian", "credit-rose", "credit-amber", "debit-coral", "debit-midnight", "debit-emerald"]
+        },
+        "kind": {
+          "type": "string",
+          "description": "Card classification.",
+          "enum": ["credit", "debit"]
+        },
+        "name": {
+          "type": "string",
+          "description": "Card display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "variantColor": {
+          "type": "string",
+          "description": "Hex color code of the card variant.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "creditLimit": {
+          "type": "number",
+          "description": "Credit limit for Credit Cards."
+        },
+        "billingCycleStartDay": {
+          "type": "number",
+          "description": "Billing cycle start day (1-31) for Credit Cards."
+        },
+        "billingCycleEndDay": {
+          "type": "number",
+          "description": "Billing cycle end day (1-31) for Credit Cards."
+        },
+        "statementDay": {
+          "type": "number",
+          "description": "Statement/bill date day (1-31) for Credit Cards."
+        },
+        "dueDay": {
+          "type": "number",
+          "description": "Payment due date day (1-31) for Credit Cards."
+        },
+        "linkedAppId": {
+          "type": "string",
+          "description": "Linked savings UserApp ID for Debit Cards.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when card was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when card was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "presetId",
+        "kind",
+        "name",
+        "variantColor",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "AutomationRule": {
+      "title": "AutomationRule",
+      "description": "Admin-only recurring Inflow or Outflow cashflow automation rule.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Automation rule unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Cashflow direction.",
+          "enum": ["inflow", "outflow"]
+        },
+        "tagName": {
+          "type": "string",
+          "description": "Unified tag/category display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "iconId": {
+          "type": "string",
+          "description": "Essential icon identifier for the unified tag.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Optional linked UserCategory ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Optional linked entity kind for multi-source automation tags.",
+          "enum": ["app", "category", "friend"]
+        },
+        "sourceId": {
+          "type": "string",
+          "description": "Optional linked entity ID matching sourceKind.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative recurring amount in Philippine Pesos."
+        },
+        "dayOfMonth": {
+          "type": "number",
+          "description": "Target day of month (1 to 31)."
+        },
+        "year": {
+          "type": "number",
+          "description": "Target 4-digit calendar year (1970 to 2999)."
+        },
+        "months": {
+          "type": "array",
+          "description": "Selected month numbers (1 to 12), bounded to at most 12 entries."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the recurring automation rule is active."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when automation rule was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when automation rule was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "type",
+        "tagName",
+        "iconId",
+        "amount",
+        "dayOfMonth",
+        "year",
+        "months",
+        "enabled",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "FinanceBankTransaction": {
+      "title": "FinanceBankTransaction",
+      "description": "Admin-only isolated bank deposit, withdrawal, or manual balance adjustment record for the Finance hub.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Finance bank transaction unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bankAppId": {
+          "type": "string",
+          "description": "Linked savings UserApp ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Bank log entry type.",
+          "enum": ["inflow", "outflow", "adjustment"]
+        },
+        "category": {
+          "type": "string",
+          "description": "Short category label (e.g., Deposit, Transfer In, Withdrawal, Balance Adjustment).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative magnitude of the transaction or adjustment."
+        },
+        "delta": {
+          "type": "number",
+          "description": "Signed balance change applied to the linked bank account."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note, merchant description, or reason for the transaction or manual balance adjustment.",
+          "maxLength": 300
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Optional primary tag entity kind for isolated Credit Card charges.",
+          "enum": ["app", "category", "friend"]
+        },
+        "sourceId": {
+          "type": "string",
+          "description": "Optional primary tag entity ID matching sourceKind.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paymentSourceAppId": {
+          "type": "string",
+          "description": "Optional savings bank UserApp ID chosen as Mode of Payment for an isolated Credit Card payment.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pairedEntryId": {
+          "type": "string",
+          "description": "Optional paired FinanceBankTransaction ID connecting a Credit Card payment with its Finance-only bank deduction.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Optional computed billing-cycle due date in YYYY-MM-DD format for Credit Card charges.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "Whether this Finance entry is hidden and excluded from balances, Available Credit, Bills, and Unbilled calculations."
+        },
+        "linkedCashflowTxId": {
+          "type": "string",
+          "description": "Optional linked Cashflow Transaction ID for bidirectional Finance and Cashflow sync.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "bankAppId",
+        "date",
+        "type",
+        "category",
+        "amount",
+        "delta",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private root document for each user's account, profile, and cashflow ledger anchor configuration."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Chronological cashflow transactions owned by the user."
+    },
+    "/users/{userId}/salaries/{salaryId}": {
+      "schema": { "$ref": "#/entities/SalaryConfig" },
+      "description": "Recurring monthly salary schedules owned by the user."
+    },
+    "/users/{userId}/apps/{appId}": {
+      "schema": { "$ref": "#/entities/UserApp" },
+      "description": "Saved Savings and Debt app accounts owned by the user."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/UserCategory" },
+      "description": "Custom transaction categories owned by the user."
+    },
+    "/users/{userId}/friends/{friendId}": {
+      "schema": { "$ref": "#/entities/UserFriend" },
+      "description": "Saved friends owned by the user."
+    },
+    "/users/{userId}/adminNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/AdminNote" },
+      "description": "Private cloud scratchpad notes restricted strictly to verified whitelisted admins."
+    },
+    "/users/{userId}/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/UserCard" },
+      "description": "Admin-only manually managed Credit and Debit cards."
+    },
+    "/users/{userId}/automations/{automationId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Admin-only recurring Inflow and Outflow cashflow automation rules."
+    },
+    "/users/{userId}/financeTransactions/{financeTxId}": {
+      "schema": { "$ref": "#/entities/FinanceBankTransaction" },
+      "description": "Admin-only isolated bank deposits, withdrawals, and manual balance adjustments for the Finance hub."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Global unique @username reservation records preventing duplicate usernames across users."
+    }
+  }
+}
