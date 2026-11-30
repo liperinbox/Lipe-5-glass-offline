@@ -124,6 +124,8 @@ interface FinanceWorkspaceProps {
   onSaveFriend: (friend: UserFriend) => void;
   onOpenCardsModal: (focusCardId?: string | null) => void;
   onScrollToTop?: () => void;
+  initialFocusCardId?: string | null;
+  onConsumeInitialFocusCard?: () => void;
 }
 
 type FocusTarget =
@@ -185,6 +187,8 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   onSaveFriend,
   onOpenCardsModal,
   onScrollToTop,
+  initialFocusCardId = null,
+  onConsumeInitialFocusCard,
 }) => {
   const apps = state.apps ?? [];
   const categories = state.categories ?? [];
@@ -228,6 +232,16 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [flashKey, setFlashKey] = useState<number>(0);
   const [activeDeckIndex, setActiveDeckIndex] = useState<number>(0);
+
+  useEffect(() => {
+    if (!initialFocusCardId) return;
+    if (cards.some((c) => c.id === initialFocusCardId)) {
+      setFocusTarget({ kind: 'card', id: initialFocusCardId });
+      setFlashKey((prev) => prev + 1);
+      onScrollToTop?.();
+    }
+    onConsumeInitialFocusCard?.();
+  }, [initialFocusCardId, cards, onConsumeInitialFocusCard, onScrollToTop]);
 
   // Quick Inflow / Outflow composer state (Banks & Debit Cards)
   const [quickMode, setQuickMode] = useState<QuickActionMode>(null);

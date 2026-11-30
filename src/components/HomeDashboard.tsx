@@ -5,12 +5,14 @@ import {
   CalendarClock,
   Check,
   ChevronDown,
+  Plus,
   Tag,
   Users,
   X,
 } from 'lucide-react';
 import {
   ComputedTransactionRow,
+  LedgerState,
   LowestBalanceInfo,
   Transaction,
   TransactionSourceKind,
@@ -19,7 +21,12 @@ import {
   UserCategory,
   UserFriend,
 } from '../types/ledger';
-import { MiniCardArtwork } from '../utils/cardManagement';
+import {
+  MiniCardArtwork,
+  computeDebitCardMetrics,
+  computeIsolatedCreditCardMetrics,
+} from '../utils/cardManagement';
+import { CardsDeck3D, DeckCardEntry } from './RealisticCard3D';
 import { formatPeso } from '../utils/currency';
 import { getTodayDateKey } from '../utils/date';
 import {
@@ -48,7 +55,11 @@ interface HomeDashboardProps {
   categories: UserCategory[];
   friends: UserFriend[];
   cards?: UserCard[];
+  ledgerState?: LedgerState;
+  hiddenIds?: Set<string>;
   onOpenNewTransaction: () => void;
+  onOpenAddCard?: () => void;
+  onOpenCard?: (cardId: string) => void;
 }
 
 const SORT_LABELS: Record<PayableSortMode, string> = {
@@ -80,11 +91,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   categories,
   friends,
   cards = [],
+  ledgerState,
+  hiddenIds,
   onOpenNewTransaction,
+  onOpenAddCard,
+  onOpenCard,
 }) => {
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [sortMode, setSortMode] = useState<PayableSortMode>('default');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [homeDeckIndex, setHomeDeckIndex] = useState(0);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -104,6 +120,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
 
   const todayKey = getTodayDateKey();
+
+  const homeDeckEntries = useMemo<DeckCardEntry[]>(() => {
+    if (cards.length === 0) return [];
+    const financeTxs = ledgerState?.financeTransactions ?? [];
+    const effectiveHidden = hiddenIds ?? new Set<string>();
+
+    return cards.map((card) => {
+      if (card.kind === 'debit') {
+        const debitMetrics = ledgerState
+          ? computeDebitCardMetrics(card, ledgerState, todayKey, effectiveHidden)
+          : null;
+        return {
+          card,
+          debitBalance: debitMetrics?.currentBalance ?? 0,
+          debitSubtitle: debitMetrics
+            ? `Synced with ${debitMetrics.linkedAppName}`
+            : 'Tap to open debit card',
+        };
+      }
+
+      const metrics = computeIsolatedCreditCardMetrics(card, financeTxs, todayKey);
+      return {
+        card,
+        usedAmount: metrics.unpaidCharges,
+        creditLimit: metrics.creditLimit,
+        availableCredit: metrics.availableCredit,
+        nextDueDateKey: metrics.nextDueDateKey ?? null,
+      };
+    });
+  }, [cards, ledgerState, hiddenIds, todayKey]);
 
   // Strictly enforce future-only boundary (> todayKey) inside Future Payables
   const futureOutflows = useMemo(
@@ -331,6 +377,48 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <span>New transaction</span>
           </button>
         </div>
+      </section>
+
+      {/* Home Cards Section (attached directly to the main studio surface) */}
+      <section aria-label="Cards" className="px-0.5 pt-1">
+        {homeDeckEntries.length === 0 ? (
+          <button
+            type="button"
+            aria-label="Add card"
+            onClick={onOpenAddCard}
+            className="w-full min-h-[168px] sm:min-h-[192px] rounded-2xl flex items-center justify-center cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#31b5ff]/50"
+          >
+            <Plus
+              className="w-10 h-10 text-[#31b5ff] transition-transform duration-200 group-hover:scale-110 group-active:scale-95"
+              strokeWidth={2.25}
+            />
+          </button>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#525866]">
+                Cards
+              </h2>
+              {onOpenAddCard && (
+                <button
+                  type="button"
+                  aria-label="Add card"
+                  onClick={onOpenAddCard}
+                  className="w-10 h-10 rounded-full lg-btn-secondary flex items-center justify-center text-[#31b5ff] cursor-pointer"
+                >
+                  <Plus className="w-5 h-5" strokeWidth={2.25} />
+                </button>
+              )}
+            </div>
+
+            <CardsDeck3D
+              entries={homeDeckEntries}
+              activeIndex={Math.min(homeDeckIndex, Math.max(0, homeDeckEntries.length - 1))}
+              onChangeIndex={setHomeDeckIndex}
+              onOpenCard={(cardId) => onOpenCard?.(cardId)}
+            />
+          </div>
+        )}
       </section>
 
       {/* Future Payables Liquid Glass Modal */}

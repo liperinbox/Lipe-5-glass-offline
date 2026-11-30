@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lipe — Complete Interactive Liquid Glass UI (Stitch Export)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --lipe-blue: #31b5ff;
+      --lipe-red: #ff0000;
+      --lipe-ink: #525866;
+      --lipe-muted: #808796;
+    }
+    html, body {
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      background-color: #ffffff;
+      color: var(--lipe-ink);
+      min-height: 100vh;
+    }
+    .studio-bg {
+      background:
+        radial-gradient(64% 52% at 14% 6%, rgba(49, 181, 255, 0.055), transparent 68%),
+        radial-gradient(58% 48% at 88% 12%, rgba(255, 0, 0, 0.032), transparent 68%),
+        radial-gradient(62% 54% at 50% 96%, rgba(49, 181, 255, 0.04), transparent 72%),
+        linear-gradient(180deg, #ffffff 0%, #fbfcfe 54%, #f7f9fc 100%);
+    }
+    .lg-sheet {
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(26px) saturate(185%);
+      -webkit-backdrop-filter: blur(26px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 36px rgba(45, 58, 78, 0.045), inset 0 1px 1px rgba(255, 255, 255, 0.96);
+    }
+    .lg-card {
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 10px 30px rgba(45, 58, 78, 0.055), inset 0 1px 1px rgba(255, 255, 255, 0.98);
+    }
+    .lg-btn-primary {
+      background: #31b5ff;
+      color: #ffffff;
+      box-shadow: 0 6px 18px rgba(49, 181, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    }
+    .lg-btn-secondary {
+      background: rgba(255, 255, 255, 0.84);
+      backdrop-filter: blur(18px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      color: #31b5ff;
+      box-shadow: 0 4px 16px rgba(45, 58, 78, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .lg-dock {
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(28px) saturate(190%);
+      -webkit-backdrop-filter: blur(28px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.94);
+      box-shadow: 0 14px 36px rgba(45, 58, 78, 0.085), inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
+    }
+    .lg-lens-slider {
+      position: absolute;
+      top: 6px;
+      bottom: 6px;
+      left: 6px;
+      width: calc((100% - 12px) / 5);
+      border-radius: 9999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.62) 100%);
+      box-shadow: 0 4px 16px rgba(49, 181, 255, 0.16), inset 0 1.5px 1px rgba(255, 255, 255, 1), inset 0 -1px 1px rgba(255, 0, 0, 0.1);
+      transition: transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1);
+      pointer-events: none;
+    }
+    .lg-lens-slider::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      padding: 1.5px;
+      background: linear-gradient(128deg, rgba(49, 181, 255, 0.62) 0%, rgba(255, 255, 255, 0.95) 48%, rgba(255, 0, 0, 0.34) 100%);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+    }
+    .card-3d-shadow {
+      box-shadow: 0 22px 44px -12px rgba(28, 37, 56, 0.24), 0 8px 18px -6px rgba(28, 37, 56, 0.12), inset 0 1.5px 1.5px rgba(255, 255, 255, 0.46), inset 0 -1.5px 2.5px rgba(0, 0, 0, 0.2);
+    }
+    .chip-silver {
+      background: linear-gradient(135deg, #eef2f7 0%, #c5ccd6 48%, #e4e9f0 100%);
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.8), inset 0 -1px 1px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.18);
+    }
+    .screen { display: none; }
+    .screen.active { display: block; }
+  </style>
+</head>
+<body class="studio-bg pb-28">
+  <header class="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-3 flex items-center justify-between">
+    <div class="inline-flex items-center px-3.5 py-2 rounded-full lg-card">
+      <span class="text-xl font-extrabold tracking-tight text-[#31b5ff] leading-none">lipe</span>
+    </div>
+    <span class="px-3.5 py-1.5 rounded-full lg-card text-xs font-medium text-[#808796]">Stitch Interactive Export</span>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 sm:px-6 mt-2">
+    <!-- SCREEN: CASHFLOW -->
+    <section id="tab-cashflow" class="screen space-y-5">
+      <div class="grid grid-cols-3 gap-3">
+        <div class="rounded-[22px] lg-card p-4">
+          <p class="text-[11px] font-medium text-[#808796]">Inflow</p>
+          <p class="font-mono text-base sm:text-lg font-bold text-[#31b5ff] mt-0.5">+₱55,000</p>
+        </div>
+        <div class="rounded-[22px] lg-card p-4">
+          <p class="text-[11px] font-medium text-[#808796]">Outflow</p>
+          <p class="font-mono text-base sm:text-lg font-bold text-[#ff0000] mt-0.5">-₱34,200</p>
+        </div>
+        <div class="rounded-[22px] lg-card p-4">
+          <p class="text-[11px] font-medium text-[#808796]">Projected End</p>
+          <p class="font-mono text-base sm:text-lg font-bold text-[#525866] mt-0.5">₱63,650</p>
+        </div>
+      </div>
+      <div class="rounded-[28px] lg-sheet overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h1 class="text-base font-semibold text-[#525866]">Cashflow Timeline</h1>
+          <span class="text-xs text-[#808796]">December 2026</span>
+        </div>
+        <div class="divide-y divide-slate-100 text-xs sm:text-sm">
+          <div class="px-5 py-3.5 flex items-center justify-between bg-white/60">
+            <div><p class="font-semibold">Salary Credit</p><p class="text-[11px] text-[#808796]">Dec 05 · Payroll</p></div>
+            <div class="text-right font-mono"><p class="font-semibold text-[#31b5ff]">+₱27,500.00</p><p class="text-[11px] text-[#808796]">Bal ₱70,350.00</p></div>
+          </div>
+          <div class="px-5 py-3.5 flex items-center justify-between bg-white/60">
+            <div><p class="font-semibold">Electric Utility</p><p class="text-[11px] text-[#808796]">Dec 12 · Bills</p></div>
+            <div class="text-right font-mono"><p class="font-semibold text-[#ff0000]">-₱4,200.00</p><p class="text-[11px] text-[#808796]">Bal ₱66,150.00</p></div>
+          </div>
+          <div class="px-5 py-3.5 flex items-center justify-between bg-white/60">
+            <div><p class="font-semibold">RCBC Travel Due Date</p><p class="text-[11px] text-[#808796]">Dec 20 · Synced Card</p></div>
+            <div class="text-right font-mono"><p class="font-semibold text-[#ff0000]">-₱30,000.00</p><p class="text-[11px] text-[#808796]">Bal ₱36,150.00</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREEN: FINANCE (DEFAULT ACTIVE) -->
+    <section id="tab-finance" class="screen active space-y-6">
+      <div class="rounded-[28px] lg-sheet p-5 sm:p-7 space-y-6">
+        <div class="flex items-center justify-between gap-3">
+          <h1 class="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#525866]">Cards</h1>
+          <div class="flex items-center gap-3">
+            <button type="button" onclick="toggleSwitch(this)" role="switch" aria-checked="true" aria-label="Sync cards" class="relative inline-flex h-7 w-12 items-center rounded-full bg-[#31b5ff] transition-colors cursor-pointer">
+              <span class="inline-block h-5 w-5 translate-x-6 rounded-full bg-white shadow transition-transform"></span>
+            </button>
+            <button type="button" class="px-4 min-h-[42px] rounded-[14px] lg-btn-secondary text-sm font-semibold">+ Add card</button>
+          </div>
+        </div>
+
+        <!-- Interactive 3D Stacked Card Deck -->
+        <div class="space-y-4">
+          <div id="deck-stage" class="relative max-w-[400px] mx-auto w-full pt-9"></div>
+          <div id="deck-dots" class="flex items-center justify-center gap-2 pt-1"></div>
+          <div id="deck-summary" class="max-w-[440px] mx-auto w-full"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREEN: HOME -->
+    <section id="tab-home" class="screen space-y-6">
+      <div class="rounded-[28px] lg-sheet p-6 space-y-5">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="text-xs font-medium text-[#808796]">Good evening, @lipeuser</p>
+            <h1 class="text-3xl sm:text-4xl font-bold tracking-[-0.03em] font-mono mt-1">₱42,850.00</h1>
+            <p class="text-xs text-[#31b5ff] font-medium mt-1">Current balance on hand</p>
+          </div>
+          <button type="button" class="px-5 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold">+ New entry</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="rounded-[22px] lg-card p-4">
+            <p class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#ff0000]">Upcoming Payables</p>
+            <p class="font-mono text-xl font-bold mt-1">₱34,200.00</p>
+            <p class="text-xs text-[#808796] mt-0.5">2 scheduled due dates</p>
+          </div>
+          <div class="rounded-[22px] lg-card p-4">
+            <p class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#31b5ff]">Lowest Projected Point</p>
+            <p class="font-mono text-xl font-bold mt-1">₱12,850.00</p>
+            <p class="text-xs text-[#808796] mt-0.5">Dec 20 · After card due</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREEN: BUSINESS -->
+    <section id="tab-business" class="screen space-y-6">
+      <div class="rounded-[28px] lg-sheet p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h1 class="text-lg font-semibold">Business</h1>
+            <p class="text-xs text-[#808796]">Track separate income, costs &amp; net profit</p>
+          </div>
+          <button type="button" onclick="toggleSwitch(this)" role="switch" aria-checked="true" aria-label="Include business in Cashflow" class="relative inline-flex h-7 w-12 items-center rounded-full bg-[#31b5ff] transition-colors cursor-pointer">
+            <span class="inline-block h-5 w-5 translate-x-6 rounded-full bg-white shadow transition-transform"></span>
+          </button>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="rounded-[20px] lg-card p-4"><p class="text-[11px] text-[#808796]">Sales</p><p class="font-mono text-lg font-bold text-[#31b5ff] mt-0.5">₱68,400</p></div>
+          <div class="rounded-[20px] lg-card p-4"><p class="text-[11px] text-[#808796]">Expenses</p><p class="font-mono text-lg font-bold text-[#ff0000] mt-0.5">₱24,150</p></div>
+          <div class="rounded-[20px] lg-card p-4"><p class="text-[11px] text-[#808796]">Net</p><p class="font-mono text-lg font-bold text-[#525866] mt-0.5">₱44,250</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREEN: ME -->
+    <section id="tab-me" class="screen space-y-6">
+      <div class="rounded-[28px] lg-sheet p-6 space-y-4">
+        <div class="flex items-center gap-3.5">
+          <div class="w-12 h-12 rounded-2xl bg-[#31b5ff]/15 text-[#31b5ff] flex items-center justify-center font-extrabold text-lg">L</div>
+          <div>
+            <p class="text-lg font-bold text-[#31b5ff] leading-tight">lipe user</p>
+            <p class="text-xs text-[#ff0000]">@lipeuser</p>
+          </div>
+        </div>
+        <div class="rounded-[22px] lg-card p-4 flex items-center justify-between">
+          <div>
+            <p class="text-sm font-semibold">Offline Local Storage</p>
+            <p class="text-xs text-[#808796]">Export JSON backup or static Stitch HTML anytime</p>
+          </div>
+          <span class="px-3.5 py-2 rounded-full bg-[#31b5ff]/12 text-[#31b5ff] text-xs font-semibold">Active</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Sliding Liquid Glass Bottom Dock -->
+  <nav class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[440px] rounded-full lg-dock p-1.5">
+    <div id="dock-slider" class="lg-lens-slider" style="transform: translateX(100%);"></div>
+    <div class="relative z-10 grid grid-cols-5 items-center text-[11px] font-medium">
+      <button type="button" onclick="selectTab(0, 'cashflow')" class="dock-btn py-2.5 text-[#788090] cursor-pointer">Cashflow</button>
+      <button type="button" onclick="selectTab(1, 'finance')" class="dock-btn py-2.5 text-[#31b5ff] font-semibold cursor-pointer">Finance</button>
+      <button type="button" onclick="selectTab(2, 'home')" class="dock-btn py-2.5 text-[#788090] cursor-pointer">Home</button>
+      <button type="button" onclick="selectTab(3, 'business')" class="dock-btn py-2.5 text-[#788090] cursor-pointer">Business</button>
+      <button type="button" onclick="selectTab(4, 'me')" class="dock-btn py-2.5 text-[#788090] cursor-pointer">Me</button>
+    </div>
+  </nav>
+
+  <script>
+    const cards = [
+      { name: "RCBC Travel", bg: "linear-gradient(135deg, #273248 0%, #1c2538 48%, #151d2e 100%)", text: "#ffffff", used: 30000, limit: 150000, due: "Due Dec 20" },
+      { name: "EastWest Pearl", bg: "linear-gradient(135deg, #ffd6e5 0%, #f5b4cc 52%, #e89ab8 100%)", text: "#4c2637", used: 12000, limit: 60000, due: "Due Dec 18" },
+      { name: "UnionBank Gold", bg: "linear-gradient(135deg, #ebd68d 0%, #cfb45b 52%, #b89a3e 100%)", text: "#ffffff", used: 45000, limit: 100000, due: "Due Dec 24" },
+      { name: "BPI Blue", bg: "linear-gradient(135deg, #5cc6ff 0%, #31b5ff 52%, #1d9bf0 100%)", text: "#ffffff", used: 8000, limit: 80000, due: "Due Dec 28" },
+    ];
+    let activeIdx = 0;
+
+    function renderDeck() {
+      const stage = document.getElementById("deck-stage");
+      const dots = document.getElementById("deck-dots");
+      const summary = document.getElementById("deck-summary");
+      let html = "";
+      for (let d = 3; d >= 1; d--) {
+        const idx = (activeIdx + d) % cards.length;
+        const c = cards[idx];
+        html += `<div onclick="activeIdx=${idx};renderDeck()" class="absolute left-0 right-0 top-9 cursor-pointer transition-all duration-300" style="transform:translateY(${-d*12}px) scale(${1 - d*0.048});transform-origin:top center;opacity:${Math.max(0.78, 1 - d*0.08)};z-index:${10 - d}">
+          <div class="w-full aspect-[1.586/1] rounded-[22px] border border-white/35" style="background:${c.bg}"></div>
+        </div>`;
+      }
+      const front = cards[activeIdx];
+      html += `<div onclick="activeIdx=(activeIdx+1)%cards.length;renderDeck()" class="relative z-20 w-full aspect-[1.586/1] rounded-[22px] overflow-hidden card-3d-shadow border border-white/25 cursor-pointer" style="background:${front.bg};color:${front.text}">
+        <div class="absolute inset-0 pointer-events-none" style="background:linear-gradient(124deg,transparent 16%,rgba(255,255,255,0.28) 39%,transparent 72%)"></div>
+        <div class="relative z-10 h-full p-6 flex flex-col justify-between">
+          <div class="flex items-start justify-between"><span class="text-[22px] font-extrabold tracking-tight">${front.name}</span><span class="text-xs font-semibold tracking-[0.22em] opacity-80 pt-1">CREDIT</span></div>
+          <div class="flex items-center gap-3"><div class="w-12 h-9 rounded-[6px] chip-silver"></div><span class="text-sm font-semibold opacity-80">)))</span></div>
+          <div class="tracking-[0.2em] text-xs opacity-90">••••  ••••  ••••  ••••</div>
+          <div class="text-right font-bold italic text-base opacity-95">lipe</div>
+        </div>
+      </div>`;
+      stage.innerHTML = html;
+
+      dots.innerHTML = cards.map((c, i) => `<button type="button" onclick="activeIdx=${i};renderDeck()" aria-label="${c.name}" class="h-2 rounded-full transition-all cursor-pointer ${i===activeIdx ? 'w-7 bg-[#31b5ff]' : 'w-2 bg-[#D5DBE5]'}"></button>`).join("");
+
+      const pct = Math.round((front.used / front.limit) * 100);
+      const avail = front.limit - front.used;
+      const filled = (187.3 * pct) / 100;
+      summary.innerHTML = `<div class="rounded-[26px] lg-card p-6 flex items-center justify-between gap-4">
+        <div class="flex-1 min-w-0 space-y-2.5">
+          <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-[#31b5ff]">Credit Limit</p>
+          <div class="flex items-baseline gap-1.5 flex-wrap">
+            <span class="font-mono text-[26px] font-bold text-[#525866]">₱${front.used.toLocaleString()}</span>
+            <span class="font-mono text-base text-[#808796]">/ ₱${front.limit.toLocaleString()}</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-[#ECEFF4] overflow-hidden"><div class="h-full rounded-full bg-[#31b5ff]" style="width:${pct}%"></div></div>
+          <div class="flex items-center justify-between text-sm"><p class="text-[#808796]"><span class="font-mono font-semibold text-[#525866]">₱${avail.toLocaleString()}</span> available</p><span class="text-xs text-[#808796]">${front.due}</span></div>
+        </div>
+        <div class="relative w-[88px] h-[88px] shrink-0 flex items-center justify-center">
+          <svg width="88" height="88" viewBox="0 0 88 88" class="transform rotate-[135deg]">
+            <circle cx="44" cy="44" r="39.75" fill="none" stroke="#E8ECF2" stroke-width="8.5" stroke-dasharray="187.3 249.8" stroke-linecap="round"/>
+            <circle cx="44" cy="44" r="39.75" fill="none" stroke="#31b5ff" stroke-width="8.5" stroke-dasharray="${filled} 249.8" stroke-linecap="round"/>
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center"><span class="font-mono text-lg font-bold text-[#525866]">${pct}%</span><span class="text-[11px] text-[#808796]">used</span></div>
+        </div>
+      </div>`;
+    }
+
+    function selectTab(idx, id) {
+      document.querySelectorAll(".screen").forEach((el) => el.classList.remove("active"));
+      document.getElementById("tab-" + id).classList.add("active");
+      document.getElementById("dock-slider").style.transform = `translateX(${idx * 100}%)`;
+      document.querySelectorAll(".dock-btn").forEach((btn, i) => {
+        btn.className = "dock-btn py-2.5 cursor-pointer " + (i === idx ? "text-[#31b5ff] font-semibold" : "text-[#788090]");
+      });
+    }
+
+    function toggleSwitch(btn) {
+      const checked = btn.getAttribute("aria-checked") === "true";
+      btn.setAttribute("aria-checked", String(!checked));
+      btn.classList.toggle("bg-[#31b5ff]", !checked);
+      btn.classList.toggle("bg-[#D8DEE8]", checked);
+      const knob = btn.querySelector("span");
+      knob.classList.toggle("translate-x-6", !checked);
+      knob.classList.toggle("translate-x-1", checked);
+    }
+
+    renderDeck();
+  </script>
+</body>
+</html>

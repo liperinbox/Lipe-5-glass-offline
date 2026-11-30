@@ -130,6 +130,7 @@ function UserLedgerWorkspace() {
   });
   const [cardsModalOpen, setCardsModalOpen] = useState(false);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  const [pendingFinanceCardId, setPendingFinanceCardId] = useState<string | null>(null);
   const [automationModalOpen, setAutomationModalOpen] = useState(false);
   const [focusedAutomationId, setFocusedAutomationId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -2928,10 +2929,28 @@ function UserLedgerWorkspace() {
               categories={state.categories ?? []}
               friends={state.friends ?? []}
               cards={activeCards}
+              ledgerState={state}
+              hiddenIds={hiddenIds}
               onOpenNewTransaction={() => {
                 setEditingTx(null);
                 setTxModalOpen(true);
               }}
+              onOpenAddCard={
+                isAdmin
+                  ? () => {
+                      setFocusedCardId(null);
+                      setCardsModalOpen(true);
+                    }
+                  : undefined
+              }
+              onOpenCard={
+                isAdmin
+                  ? (cardId) => {
+                      setPendingFinanceCardId(cardId);
+                      setActiveTab('finance');
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -3041,6 +3060,8 @@ function UserLedgerWorkspace() {
               onScrollToTop={() => {
                 scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
               }}
+              initialFocusCardId={pendingFinanceCardId}
+              onConsumeInitialFocusCard={() => setPendingFinanceCardId(null)}
             />
           )}
 
@@ -3184,7 +3205,7 @@ function UserLedgerWorkspace() {
             state={state}
             todayKey={todayKey}
             initialFocusCardId={focusedCardId}
-            financeIsolated={activeTab === 'finance'}
+            financeIsolated={activeTab === 'finance' || (activeTab === 'home' && !focusedCardId)}
             onClose={() => {
               setCardsModalOpen(false);
               setFocusedCardId(null);
