@@ -773,23 +773,45 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     if (lastHandledScrollTriggerRef.current === scrollResetTrigger) return;
     lastHandledScrollTriggerRef.current = scrollResetTrigger;
 
-    const scrollEl = tableScrollRef.current;
-    if (scrollEl) {
-      scrollEl.scrollTop = 0;
-    }
+    if (highlightedTxId) return;
+
+    const scrollToTodayOrTop = () => {
+      const scrollEl = tableScrollRef.current;
+      if (!scrollEl) return;
+
+      const { theadHeight, monthHeaderHeight } = measureStickyOffsets();
+      const stickyOffset = theadHeight + monthHeaderHeight;
+
+      const dEl = desktopTodayRowRef.current;
+      const mEl = mobileTodayRowRef.current;
+      const dRect = dEl?.getBoundingClientRect();
+      const mRect = mEl?.getBoundingClientRect();
+      const todayEl =
+        dRect && dRect.height > 0 ? dEl : mRect && mRect.height > 0 ? mEl : null;
+
+      if (todayEl) {
+        const containerRect = scrollEl.getBoundingClientRect();
+        const todayRect = todayEl.getBoundingClientRect();
+        const targetScrollTop = Math.max(
+          0,
+          scrollEl.scrollTop + (todayRect.top - containerRect.top) - stickyOffset - 6
+        );
+        scrollEl.scrollTop = targetScrollTop;
+      } else {
+        scrollEl.scrollTop = 0;
+      }
+
+      updateStickyTodayState(stickyOffset);
+    };
 
     const raf = window.requestAnimationFrame(() => {
-      if (tableScrollRef.current) {
-        tableScrollRef.current.scrollTop = 0;
-      }
-      const { theadHeight, monthHeaderHeight } = measureStickyOffsets();
-      updateStickyTodayState(theadHeight + monthHeaderHeight);
+      scrollToTodayOrTop();
     });
 
     return () => {
       window.cancelAnimationFrame(raf);
     };
-  }, [scrollResetTrigger, measureStickyOffsets, updateStickyTodayState]);
+  }, [scrollResetTrigger, highlightedTxId, measureStickyOffsets, updateStickyTodayState]);
 
   const allVisibleSelected =
     selectableFilteredRows.length > 0 &&
@@ -1514,9 +1536,20 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
       <div className="p-4 sm:p-5 border-b border-[rgba(130,138,152,0.14)] space-y-3 shrink-0 bg-white/50 backdrop-blur-xl z-30">
         {/* Aligned Header Row: Cashflow | Search | Filter | Select | New entry */}
         <div className="flex items-center justify-between gap-2 sm:gap-3">
-          <h1 className="text-lg sm:text-xl font-semibold tracking-[-0.02em] text-[#525866] whitespace-nowrap shrink-0">
-            Cashflow
-          </h1>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-semibold tracking-[-0.02em] text-[#525866] leading-tight whitespace-nowrap">
+              Cashflow
+            </h1>
+            <p className="text-[11px] sm:text-xs font-medium text-[#0284C7] leading-tight mt-0.5 truncate">
+              {isAllTime
+                ? `All-Time · ${todayMonthName} ${todayDay}, ${todayKey.slice(0, 4)}`
+                : viewedMonth === todayMonth
+                  ? `${todayMonthName} ${todayDay}, ${todayKey.slice(0, 4)}`
+                  : viewedMonth
+                    ? formatMonthWithYear(viewedMonth)
+                    : `${todayMonthName} ${todayDay}, ${todayKey.slice(0, 4)}`}
+            </p>
+          </div>
 
           <div className="flex flex-1 min-w-0 items-center justify-end gap-1.5 sm:gap-2">
             {/* Unified Search Icon Button */}

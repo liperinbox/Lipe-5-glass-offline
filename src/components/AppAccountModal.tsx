@@ -30,6 +30,7 @@ interface AppAccountModalProps {
   isOpen: boolean;
   editingApp: UserApp | null;
   defaultKind?: AppAccountKind;
+  lockKind?: boolean;
   onClose: () => void;
   onSave: (app: UserApp) => void;
   onDelete?: (appId: string) => void;
@@ -53,6 +54,7 @@ export const AppAccountModal: React.FC<AppAccountModalProps> = ({
   isOpen,
   editingApp,
   defaultKind = 'savings',
+  lockKind = false,
   onClose,
   onSave,
   onDelete,
@@ -372,7 +374,13 @@ export const AppAccountModal: React.FC<AppAccountModalProps> = ({
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
           <h2 id="app-modal-title" className="font-display text-base font-bold text-gray-600">
-            {editingApp ? 'Edit App' : 'Add App'}
+            {lockKind && defaultKind === 'savings'
+              ? editingApp
+                ? 'Edit Savings Account'
+                : 'Add Savings Account'
+              : editingApp
+                ? 'Edit App'
+                : 'Add App'}
           </h2>
           <button
             type="button"
@@ -386,23 +394,25 @@ export const AppAccountModal: React.FC<AppAccountModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {/* 1. Drop-down: Savings or Debt */}
-          <div>
-            <label
-              htmlFor="app-kind"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
-            >
-              Type
-            </label>
-            <select
-              id="app-kind"
-              value={kind}
-              onChange={(e) => handleKindChange(e.target.value as AppAccountKind)}
-              className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-gray-600 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
-            >
-              <option value="savings">Savings</option>
-              <option value="debt">Debt</option>
-            </select>
-          </div>
+          {!lockKind && (
+            <div>
+              <label
+                htmlFor="app-kind"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Type
+              </label>
+              <select
+                id="app-kind"
+                value={kind}
+                onChange={(e) => handleKindChange(e.target.value as AppAccountKind)}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-gray-600 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
+              >
+                <option value="savings">Savings</option>
+                <option value="debt">Debt</option>
+              </select>
+            </div>
+          )}
 
           {/* Account / App Name (always customizable) */}
           <div>

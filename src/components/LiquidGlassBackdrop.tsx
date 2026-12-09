@@ -6,7 +6,22 @@ import React from 'react';
  * subtle alabaster depth curves, and crystalline white glass refraction contours —
  * strictly zero color washes, harsh darks, or black.
  */
-export const LiquidGlassBackdrop: React.FC = () => {
+interface LiquidGlassBackdropProps {
+  variant?: 'studio-white' | 'dot-grid';
+}
+
+export const LiquidGlassBackdrop: React.FC<LiquidGlassBackdropProps> = ({
+  variant = 'studio-white',
+}) => {
+  if (variant === 'dot-grid') {
+    return (
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden home-dot-grid"
+      />
+    );
+  }
+
   return (
     <div
       aria-hidden="true"

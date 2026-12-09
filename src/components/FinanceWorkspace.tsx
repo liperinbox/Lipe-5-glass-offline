@@ -6,10 +6,8 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
-  ChevronRight,
   CreditCard,
   Edit2,
-  Landmark,
   LightbulbOff,
   Minus,
   Plus,
@@ -211,14 +209,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     return savingsBanks[0] ?? null;
   }, [savingsBanks, state.defaultSavingsAppId]);
 
-  // Pin active Default bank first in the Banks / Savings overview grid
-  const orderedSavingsBanks = useMemo(() => {
-    if (!defaultSavingsBank) return savingsBanks;
-    return [
-      defaultSavingsBank,
-      ...savingsBanks.filter((b) => b.id !== defaultSavingsBank.id),
-    ];
-  }, [savingsBanks, defaultSavingsBank]);
+  // Finance uses a single primary savings account synced with Cashflow
+  const primarySavingsBanks = useMemo(
+    () => (defaultSavingsBank ? [defaultSavingsBank] : []),
+    [defaultSavingsBank]
+  );
 
   // Add / Edit Bank modal
   const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -537,15 +532,15 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     futureSavingsBalance,
   ]);
 
-  // All savings banks (including ₱0 balance) available as Cash Loan deposit destinations
+  // Single primary savings account available as Cash Loan / Friend deposit destination
   const allSavingsBanks = useMemo<FundedBankOption[]>(() => {
-    return orderedSavingsBanks.map((bank) => ({
+    return primarySavingsBanks.map((bank) => ({
       bank,
       currentBalance: bankMetricsMap.get(bank.id)?.currentBalance ?? 0,
     }));
-  }, [orderedSavingsBanks, bankMetricsMap]);
+  }, [primarySavingsBanks, bankMetricsMap]);
 
-  // Funded savings banks (currentBalance > 0) available as Mode of Payment for Credit Card payments
+  // Funded savings account (currentBalance > 0) available as Mode of Payment for Credit Card payments
   const fundedBanks = useMemo<FundedBankOption[]>(() => {
     return allSavingsBanks.filter((item) => item.currentBalance > 0);
   }, [allSavingsBanks]);
@@ -703,18 +698,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     setBalanceError(null);
     setDefaultHistoryScope('tagged');
     onScrollToTop?.();
-  };
-
-  const handleToggleDefaultBank = (bank: UserApp, currentlyDefault: boolean) => {
-    if (currentlyDefault) {
-      setSyncNotice('Turn on Set as Default in another savings account to switch.');
-      return;
-    }
-    onSetDefaultSavingsApp(bank.id);
-    setDefaultHistoryScope('tagged');
-    setQuickMode(null);
-    setEditingBalance(false);
-    setSyncNotice(`${bank.name} is now your Default savings account.`);
   };
 
   const handleOpenQuickMode = (mode: 'inflow' | 'outflow') => {
@@ -969,7 +952,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white/85 hover:bg-white border border-slate-200/80 text-xs font-semibold text-slate-700 hover:text-[#0284C7] shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
-                All Accounts
+                Finance
               </button>
 
               {focusedBank ? (
@@ -982,7 +965,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white/85 hover:bg-white border border-slate-200/80 text-xs font-semibold text-slate-600 hover:text-[#0284C7] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
-                  Edit Bank
+                  Edit Account
                 </button>
               ) : focusedCard ? (
                 <div className="flex items-center gap-2.5 shrink-0">
@@ -1050,9 +1033,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                         {focusedBank.name}
                       </h1>
                       <p className="text-xs text-slate-500 truncate">
-                        {resolvedFocusBankMetrics.isDefault
-                          ? 'Default · Synced with Current & Future Savings'
-                          : 'Manual Finance balance · Isolated from Cashflow'}
+                        Synced with Cashflow
                         {(debitLinkMap.bankToDebitCards.get(focusedBank.id)?.length ?? 0) > 0 && (
                           <>
                             {' · '}
@@ -1077,50 +1058,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                   )}
                 </div>
 
-                {/* Set as Default Toggle Switch Row */}
-                <div className="pt-3.5 border-t border-slate-200/75 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-semibold text-slate-800">
-                      Set as Default
-                    </p>
-                    <p
-                      className={`text-[11px] truncate ${
-                        resolvedFocusBankMetrics.isDefault
-                          ? 'text-[#0284C7] font-medium'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {resolvedFocusBankMetrics.isDefault
-                        ? 'Active default · Synced with Cashflow Current & Future Savings'
-                        : 'Sync Cashflow Current & Future Savings to this bank'}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={resolvedFocusBankMetrics.isDefault}
-                    aria-label={`Set ${focusedBank.name} as default savings account`}
-                    onClick={() =>
-                      handleToggleDefaultBank(focusedBank, resolvedFocusBankMetrics.isDefault)
-                    }
-                    className="group min-h-[44px] min-w-[52px] inline-flex items-center justify-end shrink-0 cursor-pointer focus-visible:outline-none"
-                  >
-                    <span
-                      className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/50 group-focus-visible:ring-offset-2 ${
-                        resolvedFocusBankMetrics.isDefault ? 'bg-[#31b5ff]' : 'bg-slate-200'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                          resolvedFocusBankMetrics.isDefault ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
-                  </button>
-                </div>
-
-                {/* Live Balance Hero (Default shows Current Savings + Future Savings side-by-side) */}
+                {/* Live Balance Hero (Current Savings + Future Savings side-by-side) */}
                 {resolvedFocusBankMetrics.isDefault ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/75 rounded-2xl bg-[#F7FBFF] border border-slate-200/70">
                     <div className="p-4">
@@ -1617,7 +1555,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                       </h2>
                       <p className="text-[11px] text-slate-500">
                         {isFocusedAccountCashflowSynced
-                          ? 'Default bank · Synced with your main Cashflow ledger'
+                          ? 'Synced with your main Cashflow ledger'
                           : 'Manual Finance log · Isolated from Cashflow tags'}
                       </p>
                     </div>
@@ -1767,218 +1705,80 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             className="space-y-4"
           >
-            {/* Slim Liquid Glass Liquidity Summary Strip */}
+            {/* Main "Finance" White Sheet (Matches Reference Layout) */}
             <section
-              aria-label="Total liquidity summary"
-              className="rounded-[26px] lg-sheet lg-refract-edge p-4 sm:p-5"
+              aria-label="Finance summary"
+              className="home-widget-box rounded-[28px] p-4 sm:p-5 space-y-3.5 sm:space-y-4"
             >
-              <div className="grid grid-cols-2 divide-x divide-slate-200/75">
-                <div className="pr-3 sm:pr-4 min-w-0">
-                  <p className="text-[11px] font-medium text-slate-500 truncate">
-                    {defaultSavingsBank
-                      ? `Current Savings · ${defaultSavingsBank.name}`
-                      : 'Current Savings'}
-                  </p>
+              <div className="flex items-baseline justify-between gap-3 px-0.5">
+                <h1 className="font-editorial text-[24px] sm:text-[28px] leading-tight text-[#18181B]">
+                  Finance
+                </h1>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch">
+                {/* Left Tile: Current Savings with Assigned Savings Logo Only */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (defaultSavingsBank) {
+                      handleSelectFocus({ kind: 'bank', id: defaultSavingsBank.id });
+                    } else {
+                      setEditingBankApp(null);
+                      setBankModalOpen(true);
+                    }
+                  }}
+                  title={
+                    defaultSavingsBank
+                      ? `Open ${defaultSavingsBank.name}`
+                      : 'Assign savings account'
+                  }
+                  className="group h-full rounded-[20px] bg-gradient-to-br from-[#F7F9FC] to-[#ECEFF5] border border-slate-200/80 px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-left transition-transform duration-150 hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {defaultSavingsBank ? (
+                      <UserAppLogo
+                        app={defaultSavingsBank}
+                        shape="circle"
+                        sizeClass="w-5 h-5 sm:w-6 sm:h-6"
+                        textClass="text-[9px] font-bold"
+                      />
+                    ) : (
+                      <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-[#31b5ff]/15 text-[#0284C7] flex items-center justify-center shrink-0">
+                        <Plus className="w-3 h-3" strokeWidth={2.5} />
+                      </span>
+                    )}
+                    <span className="text-[11.5px] sm:text-xs font-medium text-slate-600 truncate">
+                      Current Savings
+                    </span>
+                  </div>
+
                   <p
-                    className={`mt-0.5 font-mono tabular-nums text-lg sm:text-2xl font-bold tracking-tight truncate ${
+                    className={`tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] leading-tight truncate ${
                       liquiditySummary.primaryCurrentSavings < 0
                         ? 'text-[#ff0000]'
-                        : 'text-slate-900'
+                        : 'text-[#18181B]'
                     }`}
                   >
                     {formatPeso(liquiditySummary.primaryCurrentSavings)}
                   </p>
-                </div>
+                </button>
 
-                <div className="pl-3 sm:pl-4 min-w-0">
-                  <p className="text-[11px] font-medium text-slate-500 truncate">
+                {/* Right Tile: Available Credit (Sky Gradient) */}
+                <div className="home-sky-widget h-full rounded-[20px] px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left">
+                  <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
                     Available Credit
-                  </p>
-                  <p className="mt-0.5 font-mono tabular-nums text-lg sm:text-2xl font-bold tracking-tight text-[#0284C7] truncate">
+                  </span>
+
+                  <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
                     {formatPeso(liquiditySummary.totalAvailableCredit)}
                   </p>
                 </div>
               </div>
-
-              <p className="mt-2.5 pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>
-                  Future{' '}
-                  <span
-                    className={`font-mono tabular-nums font-semibold ${
-                      liquiditySummary.futureSavings < 0 ? 'text-[#ff0000]' : 'text-slate-700'
-                    }`}
-                  >
-                    {formatPeso(liquiditySummary.futureSavings)}
-                  </span>
-                </span>
-                {Math.abs(liquiditySummary.otherManualBanksTotal) >= 0.005 && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span>
-                      Other Banks{' '}
-                      <span className="font-mono tabular-nums font-semibold text-slate-700">
-                        {formatPeso(liquiditySummary.otherManualBanksTotal)}
-                      </span>
-                    </span>
-                  </>
-                )}
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span>
-                  {savingsBanks.length} {savingsBanks.length === 1 ? 'bank' : 'banks'}
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span>
-                  {cards.length} {cards.length === 1 ? 'card' : 'cards'}
-                </span>
-                {liquiditySummary.creditCardCount > 0 && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span>
-                      Bills{' '}
-                      <span
-                        className={`font-mono tabular-nums font-semibold ${
-                          liquiditySummary.totalBillsDue > 0
-                            ? 'text-[#ff0000]'
-                            : 'text-slate-700'
-                        }`}
-                      >
-                        {formatPeso(liquiditySummary.totalBillsDue)}
-                      </span>
-                    </span>
-                    <span aria-hidden="true" className="text-slate-300">
-                      ·
-                    </span>
-                    <span>
-                      Unbilled{' '}
-                      <span className="font-mono tabular-nums font-semibold text-slate-700">
-                        {formatPeso(liquiditySummary.totalUnbilled)}
-                      </span>
-                    </span>
-                  </>
-                )}
-              </p>
             </section>
 
-            {/* Section 1: Banks & Savings (Compact 2-to-3 Column Grid) */}
-            <section aria-label="Banks and savings" className="space-y-2">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Landmark className="w-4 h-4 text-[#31b5ff] shrink-0" />
-                  <h2 className="text-base font-semibold tracking-[-0.02em] text-[#525866] truncate">
-                    Banks &amp; Savings
-                  </h2>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingBankApp(null);
-                    setBankModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-5 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" strokeWidth={2.5} />
-                  Add bank
-                </button>
-              </div>
-
-              {orderedSavingsBanks.length === 0 ? (
-                <div className="rounded-2xl lg-card border-dashed py-5 px-4 text-center">
-                  <p className="text-sm font-semibold text-[#525866]">No savings banks yet</p>
-                  <p className="mt-1 text-xs text-[#808796] max-w-xs mx-auto">
-                    Add your savings banks, e-wallets, or cash accounts to track balances.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingBankApp(null);
-                      setBankModalOpen(true);
-                    }}
-                    className="mt-3.5 inline-flex items-center gap-1.5 px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add first bank
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {orderedSavingsBanks.map((bank) => {
-                    const metrics = bankMetricsMap.get(bank.id);
-                    const currentBal = metrics?.currentBalance ?? 0;
-                    const futureBal = metrics?.futureBalance ?? currentBal;
-                    const isDefault = metrics?.isDefault ?? false;
-                    const linkedDebits = debitLinkMap.bankToDebitCards.get(bank.id) ?? [];
-
-                    return (
-                      <button
-                        key={bank.id}
-                        type="button"
-                        onClick={() => handleSelectFocus({ kind: 'bank', id: bank.id })}
-                        className={`group w-full text-left rounded-2xl lg-card hover:scale-[1.01] px-3.5 py-2.5 transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
-                          isDefault ? '!border-[#31b5ff]/55' : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <UserAppLogo app={bank} sizeClass="w-9 h-9" textClass="text-xs" />
-                          <div className="min-w-0">
-                            <p className="font-display text-xs sm:text-sm font-bold text-slate-900 truncate group-hover:text-[#0284C7] transition-colors leading-tight">
-                              {bank.name}
-                            </p>
-                            <p className="mt-0.5 text-[10px] text-slate-500 truncate">
-                              {isDefault ? (
-                                <span className="text-[#0284C7] font-medium">Default · Live</span>
-                              ) : (
-                                <>
-                                  Live · {metrics?.taggedTxCount ?? 0}{' '}
-                                  {(metrics?.taggedTxCount ?? 0) === 1 ? 'entry' : 'entries'}
-                                </>
-                              )}
-                              {linkedDebits.length > 0 && (
-                                <>
-                                  {' · '}
-                                  <span>{linkedDebits[0].name}</span>
-                                </>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <div className="text-right">
-                            <p
-                              className={`font-mono tabular-nums text-sm font-bold leading-tight ${
-                                currentBal < 0 ? 'text-[#ff0000]' : 'text-slate-900'
-                              }`}
-                            >
-                              {formatPeso(currentBal)}
-                            </p>
-                            {isDefault || metrics?.hasFutureEntries ? (
-                              <p className="text-[10px] font-mono tabular-nums text-slate-400 leading-tight">
-                                Fut {formatPeso(futureBal)}
-                              </p>
-                            ) : (
-                              <p className="text-[10px] text-slate-400 leading-tight">Live balance</p>
-                            )}
-                          </div>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#31b5ff] group-hover:translate-x-0.5 transition-all" />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Section 2: Cards (Compact 2-to-3 Column Grid + Top-Right Light Switch) */}
-            <section aria-label="Cards" className="space-y-2">
+            {/* Section 2: Cards (Compact Grid + Standalone Switch + Circular + Button) */}
+            <section aria-label="Cards" className="space-y-3 pt-1">
               <div className="flex items-center justify-between gap-2 px-1">
                 <div className="flex items-center gap-2 min-w-0">
                   <CreditCard
@@ -1987,7 +1787,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                     }`}
                   />
                   <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
-                    <h2 className="text-base font-semibold tracking-[-0.02em] text-[#525866] truncate">
+                    <h2 className="text-base font-semibold tracking-[-0.02em] text-[#18181B] truncate">
                       Cards
                     </h2>
                     {!cardsCashflowSyncEnabled && (
@@ -2041,11 +1841,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
 
                   <button
                     type="button"
+                    aria-label="Add card"
+                    title="Add card"
                     onClick={() => onOpenCardsModal(null)}
-                    className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-[14px] lg-btn-secondary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-white border border-slate-200/80 shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:border-[#31b5ff]/50 hover:text-[#0284C7] text-[#18181B] flex items-center justify-center transition-all shrink-0 cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" strokeWidth={2.5} />
-                    Add card
+                    <Plus className="w-4 h-4" strokeWidth={2.25} />
                   </button>
                 </div>
               </div>
@@ -2226,17 +2027,19 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
         }}
       />
 
-      {/* Add / Edit Bank Account Modal */}
+      {/* Edit / Set Up Single Savings Account Modal */}
       <AppAccountModal
         isOpen={bankModalOpen}
         editingApp={editingBankApp}
         defaultKind="savings"
+        lockKind
         onClose={() => {
           setBankModalOpen(false);
           setEditingBankApp(null);
         }}
         onSave={(app) => {
           onSaveApp(app);
+          onSetDefaultSavingsApp(app.id);
           setBankModalOpen(false);
           setEditingBankApp(null);
         }}

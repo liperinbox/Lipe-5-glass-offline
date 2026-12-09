@@ -469,6 +469,7 @@ interface UserAppLogoProps {
   app: Pick<UserApp, 'name' | 'color' | 'presetId'>;
   sizeClass?: string;
   textClass?: string;
+  shape?: 'squircle' | 'circle';
 }
 
 /**
@@ -479,11 +480,13 @@ export const UserAppLogo: React.FC<UserAppLogoProps> = ({
   app,
   sizeClass = 'w-12 h-12',
   textClass = 'text-xs font-bold',
+  shape = 'squircle',
 }) => {
+  const radiusClass = shape === 'circle' ? 'rounded-full' : 'rounded-2xl';
   const preset = getPhAppPreset(app.presetId);
   if (preset) {
     return (
-      <span className={`relative ${sizeClass} rounded-2xl overflow-hidden shadow-xs flex items-center justify-center shrink-0`}>
+      <span className={`relative ${sizeClass} ${radiusClass} overflow-hidden shadow-xs flex items-center justify-center shrink-0`}>
         <PhOfficialLogo preset={preset} className="w-full h-full" />
       </span>
     );
@@ -500,10 +503,14 @@ export const UserAppLogo: React.FC<UserAppLogoProps> = ({
 
   return (
     <span
-      className={`relative ${sizeClass} rounded-2xl overflow-hidden shadow-xs flex items-center justify-center shrink-0`}
+      className={`relative ${sizeClass} ${radiusClass} overflow-hidden shadow-xs flex items-center justify-center shrink-0`}
     >
       <svg viewBox="0 0 56 56" className="absolute inset-0 w-full h-full">
-        <rect width="56" height="56" rx="16" fill={app.color} />
+        {shape === 'circle' ? (
+          <circle cx="28" cy="28" r="28" fill={app.color} />
+        ) : (
+          <rect width="56" height="56" rx="16" fill={app.color} />
+        )}
       </svg>
       <span
         className={`relative font-display tracking-tight leading-none ${textClass} ${

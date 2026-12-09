@@ -719,13 +719,15 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                           <Landmark className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>Store Cash In (Savings Account)</span>
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => setAddCashBankModalOpen(true)}
-                          className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
-                        >
-                          + Add Savings
-                        </button>
+                        {allSavingsBanks.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAddCashBankModalOpen(true)}
+                            className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
+                          >
+                            + Add Savings
+                          </button>
+                        )}
                       </div>
 
                       {allSavingsBanks.length === 0 ? (
@@ -743,14 +745,17 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                             onClick={() => setAddCashBankModalOpen(true)}
                             className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            + Add Bank
+                            + Add Savings
                           </button>
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <div
+                          className={`grid gap-1.5 ${
+                            allSavingsBanks.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
                           {allSavingsBanks.map(({ bank, currentBalance }) => {
                             const isSelected = cashDepositBankId === bank.id;
-                            const isDefault = defaultSavingsAppId === bank.id;
                             return (
                               <button
                                 key={bank.id}
@@ -777,7 +782,6 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                                     </p>
                                     <p className="text-[10px] font-mono tabular-nums text-slate-500 truncate">
                                       {formatPeso(currentBalance)}
-                                      {isDefault ? ' · Default' : ''}
                                     </p>
                                   </div>
                                 </div>

@@ -108,7 +108,7 @@ export default function App() {
 function UserLedgerWorkspace() {
   const isAdmin = true;
   const [state, setState] = useState<LedgerState>(() => loadAndHydrateOfflineLedger());
-  const [viewedMonth, setViewedMonth] = useState<string | null>(() => state.rootMonth);
+  const [viewedMonth, setViewedMonth] = useState<string | null>(() => getTodayDateKey().slice(0, 7));
   const [isAllTime, setIsAllTime] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
 
@@ -170,10 +170,10 @@ function UserLedgerWorkspace() {
     };
   }, []);
 
-  // Keep viewedMonth synced if initialized from empty state
+  // Keep viewedMonth synced to the current real-time month if unset
   useEffect(() => {
     if (state.rootMonth && !viewedMonth) {
-      setViewedMonth(state.rootMonth);
+      setViewedMonth(getTodayDateKey().slice(0, 7));
     }
   }, [state.rootMonth, viewedMonth]);
 
@@ -188,6 +188,10 @@ function UserLedgerWorkspace() {
   );
 
   const navigateToCashflow = useCallback(() => {
+    const liveToday = getTodayDateKey();
+    setTodayKey(liveToday);
+    setViewedMonth(liveToday.slice(0, 7));
+    setIsAllTime(false);
     setActiveTab('ledger');
     setCashflowNavTick((n) => n + 1);
     scrollContainerRef.current?.scrollTo({ top: 0 });
@@ -258,7 +262,7 @@ function UserLedgerWorkspace() {
     const cardSynced = syncCardCashflowReflections(businessSynced, currentToday);
     const assigned = autoAssignLedgerTransactions(cardSynced);
     commitStateChange(assigned);
-    setViewedMonth(assigned.rootMonth);
+    setViewedMonth(currentToday.slice(0, 7));
     setSelectedIds(new Set());
   };
 
@@ -2900,11 +2904,14 @@ function UserLedgerWorkspace() {
 
   return (
     <div id="top" className="h-dvh overflow-hidden text-slate-900 flex flex-col relative">
-      <LiquidGlassBackdrop />
+      <LiquidGlassBackdrop
+        variant={activeTab === 'home' || activeTab === 'finance' ? 'dot-grid' : 'studio-white'}
+      />
 
       <TopNav
         alerts={alerts}
         paymentPriorities={paymentPriorities}
+        isHomeDotGrid={activeTab === 'home' || activeTab === 'finance'}
         onJumpToRow={handleJumpToRow}
         onOpenCardPriority={(card) => {
           setFocusedCardId(card.id);
@@ -3130,7 +3137,7 @@ function UserLedgerWorkspace() {
           if (!isAdmin && (tab === 'finance' || tab === 'business')) {
             return;
           }
-          if (tab === 'ledger' && activeTab !== 'ledger') {
+          if (tab === 'ledger') {
             navigateToCashflow();
             return;
           }

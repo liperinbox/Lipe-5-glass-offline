@@ -42,13 +42,13 @@ export function getCard3DSurface(presetId: CardPresetId | string): Card3DSurface
       };
     case 'credit-rose':
       return {
-        gradient: 'linear-gradient(135deg, #ffd6e5 0%, #f5b4cc 52%, #e89ab8 100%)',
-        textColor: '#4c2637',
-        mutedColor: 'rgba(76, 38, 55, 0.72)',
-        waveStroke: 'rgba(255, 255, 255, 0.35)',
+        gradient: 'linear-gradient(145deg, #FBEAEF 0%, #F1C9D4 55%, #DF9FB2 100%)',
+        textColor: '#3F2E34',
+        mutedColor: '#5E4B52',
+        waveStroke: 'rgba(255, 255, 255, 0.56)',
         chipTone: 'champagne',
-        borderColor: 'rgba(255, 255, 255, 0.65)',
-        sheenOpacity: 0.38,
+        borderColor: 'rgba(255, 255, 255, 0.62)',
+        sheenOpacity: 0.34,
         isLight: true,
       };
     case 'credit-amber':
@@ -92,6 +92,17 @@ export function getCard3DSurface(presetId: CardPresetId | string): Card3DSurface
         chipTone: 'silver',
         borderColor: 'rgba(255, 255, 255, 0.25)',
         sheenOpacity: 0.28,
+      };
+    case 'credit-blood':
+    case 'debit-blood':
+      return {
+        gradient: 'linear-gradient(135deg, #dc1c2e 0%, #8f0b17 50%, #3d0308 100%)',
+        textColor: '#ffffff',
+        mutedColor: 'rgba(255, 228, 230, 0.84)',
+        waveStroke: 'rgba(255, 255, 255, 0.16)',
+        chipTone: 'gold',
+        borderColor: 'rgba(255, 210, 215, 0.30)',
+        sheenOpacity: 0.30,
       };
     default:
       return {
@@ -317,42 +328,41 @@ export const RealisticCard3D: React.FC<RealisticCard3DProps> = ({
           </svg>
         </div>
 
-        {/* Lower-Middle Row: Clean Embossed 4x4 Masked Dots */}
-        <div
-          className={`flex items-center ${compact ? 'gap-2.5' : 'gap-3.5 sm:gap-4'}`}
-          aria-hidden="true"
-        >
-          {[0, 1, 2, 3].map((group) => (
-            <span
-              key={group}
-              className={`inline-flex items-center ${compact ? 'gap-0.5' : 'gap-1'}`}
-            >
-              {[0, 1, 2, 3].map((dot) => (
-                <span
-                  key={dot}
-                  className={`rounded-full ${compact ? 'w-1 h-1' : 'w-1.5 h-1.5 sm:w-2 sm:h-2'}`}
-                  style={{
-                    backgroundColor: surface.textColor,
-                    opacity: 0.88,
-                    boxShadow: surface.isLight
-                      ? '0 1px 0 rgba(255,255,255,0.6)'
-                      : '0 1px 2px rgba(0,0,0,0.35)',
-                  }}
-                />
-              ))}
-            </span>
-          ))}
-        </div>
+        {/* Bottom Row: Embossed 4x4 Masked Dots (left) + Editorial Italic lipe Mark (right) */}
+        <div className="flex items-end justify-between gap-2">
+          <div
+            className={`flex items-center ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}
+            aria-hidden="true"
+          >
+            {[0, 1, 2, 3].map((group) => (
+              <span
+                key={group}
+                className={`inline-flex items-center ${compact ? 'gap-0.5' : 'gap-1'}`}
+              >
+                {[0, 1, 2, 3].map((dot) => (
+                  <span
+                    key={dot}
+                    className={`rounded-full ${compact ? 'w-1 h-1' : 'w-1.5 h-1.5'}`}
+                    style={{
+                      backgroundColor: surface.textColor,
+                      opacity: 0.85,
+                      boxShadow: surface.isLight
+                        ? '0 1px 0 rgba(255,255,255,0.6)'
+                        : '0 1px 2px rgba(0,0,0,0.35)',
+                    }}
+                  />
+                ))}
+              </span>
+            ))}
+          </div>
 
-        {/* Bottom Row: Subtle Clean Brand Mark (bottom-right like JCB/Visa corner) */}
-        <div className="flex items-end justify-end">
           <span
-            className={`font-display font-bold italic tracking-tight leading-none ${
-              compact ? 'text-xs' : 'text-sm sm:text-base'
+            className={`font-editorial italic tracking-tight leading-none shrink-0 ${
+              compact ? 'text-sm' : 'text-lg sm:text-xl'
             }`}
             style={{
               color: surface.textColor,
-              opacity: 0.92,
+              opacity: 0.94,
               textShadow: surface.isLight
                 ? '0 1px 0 rgba(255,255,255,0.5)'
                 : '0 1px 3px rgba(0,0,0,0.28)',
@@ -572,6 +582,9 @@ interface CardsDeck3DProps {
   activeIndex: number;
   onChangeIndex: (nextIndex: number) => void;
   onOpenCard: (cardId: string) => void;
+  hideSummary?: boolean;
+  hideArrows?: boolean;
+  tilt3D?: boolean;
 }
 
 export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
@@ -579,6 +592,9 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
   activeIndex,
   onChangeIndex,
   onOpenCard,
+  hideSummary = false,
+  hideArrows = false,
+  tilt3D = false,
 }) => {
   if (entries.length === 0) return null;
 
@@ -595,7 +611,8 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
   }
   stackOrder.push({ entry: activeEntry, index: safeIndex, depth: 0 });
 
-  const topStackPadding = maxBehind * 12;
+  const stackStep = tilt3D ? 11 : 12;
+  const topStackPadding = maxBehind * stackStep;
 
   const handlePrev = () => {
     onChangeIndex((safeIndex - 1 + total) % total);
@@ -606,10 +623,14 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className={tilt3D ? 'space-y-3.5' : 'space-y-4'}>
       {/* 3D Stacked Card Deck Stage */}
-      <div className="relative max-w-[400px] mx-auto w-full">
-        {total > 1 && (
+      <div
+        className={`relative mx-auto w-full ${
+          tilt3D ? 'max-w-[292px] sm:max-w-[336px]' : 'max-w-[400px]'
+        }`}
+      >
+        {total > 1 && !hideArrows && (
           <>
             <button
               type="button"
@@ -632,7 +653,10 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
 
         <div
           className="relative w-full"
-          style={{ paddingTop: `${topStackPadding}px` }}
+          style={{
+            paddingTop: `${topStackPadding}px`,
+            ...(tilt3D ? { perspective: '900px' } : {}),
+          }}
         >
           {/* Peeking Background Stacked Cards */}
           {stackOrder
@@ -643,9 +667,9 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
                 layout
                 initial={false}
                 animate={{
-                  y: -depth * 12,
-                  scale: 1 - depth * 0.048,
-                  opacity: Math.max(0.78, 1 - depth * 0.08),
+                  y: -depth * stackStep,
+                  scale: 1 - depth * (tilt3D ? 0.065 : 0.048),
+                  opacity: Math.max(0.82, 1 - depth * 0.06),
                 }}
                 transition={{
                   type: 'spring',
@@ -692,6 +716,7 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
                 handlePrev();
               }
             }}
+            style={tilt3D ? { transform: 'rotateX(3deg)', transformStyle: 'preserve-3d' } : undefined}
             className="relative z-20"
           >
             <RealisticCard3D
@@ -705,10 +730,10 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
         </div>
       </div>
 
-      {/* Pagination Indicator Dots (• • • ▬) */}
+      {/* Pagination Indicator Dots */}
       {total > 1 && (
         <div
-          className="flex items-center justify-center gap-2 pt-0.5"
+          className={`flex items-center justify-center pt-0.5 ${tilt3D ? 'gap-1.5' : 'gap-2'}`}
           role="tablist"
           aria-label="Select card"
         >
@@ -722,10 +747,14 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
                 aria-selected={isSelected}
                 aria-label={entry.card.name}
                 onClick={() => onChangeIndex(idx)}
-                className={`h-2 rounded-full transition-all duration-250 cursor-pointer ${
-                  isSelected
-                    ? 'w-7 bg-[#31b5ff]'
-                    : 'w-2 bg-[#D5DBE5] hover:bg-[#B8C2D1]'
+                className={`rounded-full transition-all duration-250 cursor-pointer ${
+                  tilt3D
+                    ? isSelected
+                      ? 'w-5 h-1.5 bg-[#31b5ff]'
+                      : 'w-1.5 h-1.5 bg-[#D4D4D0] hover:bg-[#B8B8B2]'
+                    : isSelected
+                      ? 'w-7 h-2 bg-[#31b5ff]'
+                      : 'w-2 h-2 bg-[#D5DBE5] hover:bg-[#B8C2D1]'
                 }`}
               />
             );
@@ -733,20 +762,22 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
         </div>
       )}
 
-      {/* Clean Credit Limit / Balance Summary Widget Right Underneath (matches screenshot) */}
-      <div className="max-w-[440px] mx-auto w-full">
-        <CardLimitSummaryWidget
-          kind={activeEntry.card.kind}
-          usedAmount={activeEntry.usedAmount}
-          creditLimit={activeEntry.creditLimit}
-          availableCredit={activeEntry.availableCredit}
-          nextDueDateKey={activeEntry.nextDueDateKey}
-          debitBalance={activeEntry.debitBalance}
-          debitSubtitle={activeEntry.debitSubtitle}
-          debitFutureBalance={activeEntry.debitFutureBalance}
-          onClick={() => onOpenCard(activeEntry.card.id)}
-        />
-      </div>
+      {/* Clean Credit Limit / Balance Summary Widget Right Underneath (shown on Finance, omitted on Home reference) */}
+      {!hideSummary && (
+        <div className="max-w-[440px] mx-auto w-full">
+          <CardLimitSummaryWidget
+            kind={activeEntry.card.kind}
+            usedAmount={activeEntry.usedAmount}
+            creditLimit={activeEntry.creditLimit}
+            availableCredit={activeEntry.availableCredit}
+            nextDueDateKey={activeEntry.nextDueDateKey}
+            debitBalance={activeEntry.debitBalance}
+            debitSubtitle={activeEntry.debitSubtitle}
+            debitFutureBalance={activeEntry.debitFutureBalance}
+            onClick={() => onOpenCard(activeEntry.card.id)}
+          />
+        </div>
+      )}
     </div>
   );
 };

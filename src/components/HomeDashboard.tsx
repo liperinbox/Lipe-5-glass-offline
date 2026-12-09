@@ -302,57 +302,56 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Main Floating Liquid Glass Home Sheet */}
-      <section className="rounded-[28px] lg-sheet lg-refract-edge p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3 px-0.5">
-          <h1 className="text-lg sm:text-xl font-semibold tracking-[-0.02em] text-[#525866] shrink-0">
+      {/* Main "Home" White Sheet */}
+      <section className="home-widget-box rounded-[28px] p-4 sm:p-5 space-y-3.5 sm:space-y-4">
+        {/* Editorial Header Row */}
+        <div className="flex items-baseline justify-between gap-3 px-0.5">
+          <h1
+            className="font-editorial text-[24px] sm:text-[28px] leading-tight shrink-0"
+            style={{ color: '#18181B' }}
+          >
             Home
           </h1>
           {userName.trim() && (
-            <span className="text-sm sm:text-base font-semibold tracking-[-0.01em] text-[#31b5ff] text-right truncate">
+            <span className="text-[13px] sm:text-sm font-medium text-[#71717A] text-right truncate">
               {userName.trim()}
             </span>
           )}
         </div>
 
-        {/* Frosted glass recessed container */}
-        <div className="rounded-2xl lg-inset p-3.5 sm:p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Savings Tile (Refractive Bright Sky Glass) */}
-            <div className="rounded-2xl lg-tile-sky p-4 sm:p-5 min-h-[116px] flex flex-col">
-              <span className="text-xs font-semibold text-[#31b5ff]">
-                Savings
-              </span>
-              <div className="flex-1 flex items-center justify-center py-1">
-                <span
-                  className={`tabular-nums text-2xl sm:text-3xl font-bold tracking-[-0.02em] ${
-                    currentOnHandBalance < 0 ? 'text-[#ff0000]' : 'text-[#525866]'
-                  }`}
-                >
-                  {formatPeso(currentOnHandBalance)}
-                </span>
-              </div>
-            </div>
+        {/* 2-Column Savings & Debt Cards */}
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch">
+          {/* Savings Card (Sky Mist Hero) */}
+          <div className="home-sky-widget h-full rounded-[20px] px-3.5 sm:px-5 py-3 sm:py-4 min-h-[96px] sm:min-h-[112px] flex flex-col justify-between gap-1 text-white">
+            <span className="text-xs font-medium text-white/90">
+              Savings
+            </span>
+            <p className="tabular-nums text-[19px] sm:text-[26px] font-semibold tracking-[-0.02em] text-white text-center leading-tight truncate">
+              {formatPeso(currentOnHandBalance)}
+            </p>
+            <span className="h-1" aria-hidden="true" />
+          </div>
 
-            {/* Debt Tile (Refractive iOS Coral-Red Glass — opens Future Payables) */}
-            <button
-              type="button"
-              onClick={() => {
-                setSortMenuOpen(false);
-                setSortMode('default');
-                setDebtModalOpen(true);
-              }}
-              className="rounded-2xl lg-tile-crimson p-4 sm:p-5 min-h-[116px] flex flex-col justify-between text-left cursor-pointer"
-            >
-              <span className="text-xs font-semibold text-white/95 text-right w-full">
+          {/* Debt Card (Signal Red — opens Future Payables) */}
+          <button
+            type="button"
+            onClick={() => {
+              setSortMenuOpen(false);
+              setSortMode('default');
+              setDebtModalOpen(true);
+            }}
+            className="h-full rounded-[20px] bg-[#FF0000] text-white px-3.5 sm:px-5 py-3 sm:py-4 min-h-[96px] sm:min-h-[112px] flex flex-col justify-between gap-1 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] transition-transform duration-150 hover:scale-[1.01] active:scale-[0.98] text-left cursor-pointer"
+          >
+            <div className="flex justify-end w-full">
+              <span className="text-xs font-medium text-white/90">
                 Debt
               </span>
-              <div className="text-center py-1 w-full">
-                <span className="tabular-nums text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-white">
-                  {formatPeso(totalUnpaidDebt)}
-                </span>
-              </div>
-              <span className="text-xs text-white/90 text-center w-full truncate">
+            </div>
+            <p className="tabular-nums text-[19px] sm:text-[26px] font-semibold tracking-[-0.02em] text-white text-center leading-tight truncate w-full">
+              {formatPeso(totalUnpaidDebt)}
+            </p>
+            {unpaidDebtCount > 0 ? (
+              <span className="text-[11px] sm:text-xs text-white/85 text-center w-full truncate">
                 {unpaidDebtCount} {unpaidDebtCount === 1 ? 'entry' : 'entries'}
                 {futureLowestPoint && futureLowestPoint.balance < 0
                   ? (() => {
@@ -363,24 +362,26 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     })()
                   : ''}
               </span>
-            </button>
-          </div>
-
-          {/* Full-width Vibrant iOS Blue Pill + CTA */}
-          <button
-            type="button"
-            aria-label="New transaction"
-            onClick={onOpenNewTransaction}
-            className="w-full min-h-[48px] h-12 sm:h-13 px-6 rounded-full lg-btn-primary font-semibold text-base flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <span className="text-xl leading-none font-semibold">+</span>
-            <span>New transaction</span>
+            ) : (
+              <span className="h-1" aria-hidden="true" />
+            )}
           </button>
         </div>
+
+        {/* Full-Width + New transaction Pill (Lipe Cyan) */}
+        <button
+          type="button"
+          aria-label="New transaction"
+          onClick={onOpenNewTransaction}
+          className="w-full min-h-[46px] py-3 px-6 rounded-full bg-[#31b5ff] text-white font-medium text-[13.5px] sm:text-sm shadow-[0_6px_18px_-6px_rgba(49,181,255,0.45)] hover:bg-[#18A4F5] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" strokeWidth={2.25} />
+          <span>New transaction</span>
+        </button>
       </section>
 
-      {/* Home Cards Section (attached directly to the main studio surface) */}
-      <section aria-label="Cards" className="px-0.5 pt-1">
+      {/* Standalone "Cards" Section (Directly on Dot-Grid Canvas) */}
+      <section aria-label="Cards" className="px-0.5">
         {homeDeckEntries.length === 0 ? (
           <button
             type="button"
@@ -394,9 +395,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             />
           </button>
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#525866]">
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-3 px-1">
+              <h2
+                className="text-[18px] sm:text-[20px] font-semibold tracking-[-0.015em]"
+                style={{ color: '#18181B' }}
+              >
                 Cards
               </h2>
               {onOpenAddCard && (
@@ -404,9 +408,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   type="button"
                   aria-label="Add card"
                   onClick={onOpenAddCard}
-                  className="w-10 h-10 rounded-full lg-btn-secondary flex items-center justify-center text-[#31b5ff] cursor-pointer"
+                  className="home-widget-box w-10 h-10 rounded-full flex items-center justify-center text-[#18181B] transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                 >
-                  <Plus className="w-5 h-5" strokeWidth={2.25} />
+                  <Plus className="w-[18px] h-[18px]" strokeWidth={2.1} />
                 </button>
               )}
             </div>
@@ -416,6 +420,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               activeIndex={Math.min(homeDeckIndex, Math.max(0, homeDeckEntries.length - 1))}
               onChangeIndex={setHomeDeckIndex}
               onOpenCard={(cardId) => onOpenCard?.(cardId)}
+              hideSummary
+              hideArrows
+              tilt3D
             />
           </div>
         )}

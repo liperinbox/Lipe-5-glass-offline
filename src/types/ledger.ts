@@ -75,11 +75,13 @@ export type CardPresetId =
   | 'credit-amber'
   | 'credit-sky'
   | 'credit-yellow'
+  | 'credit-blood'
   | 'debit-coral'
   | 'debit-midnight'
   | 'debit-emerald'
   | 'debit-sky'
-  | 'debit-yellow';
+  | 'debit-yellow'
+  | 'debit-blood';
 
 export interface UserCard {
   id: string;

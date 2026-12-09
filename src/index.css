@@ -125,6 +125,32 @@
     linear-gradient(180deg, #ffffff 0%, #fafbfc 55%, #f6f7f9 100%);
 }
 
+/* Home Dot-Grid & Editorial Reference Surfaces */
+.font-editorial {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.home-dot-grid {
+  background-color: #F5F5F4;
+  background-image: radial-gradient(#D4D4D0 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.home-widget-box {
+  background-color: #FFFFFF;
+  border: 1px solid #E4E4E7;
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.07), 0 2px 6px -1px rgba(0, 0, 0, 0.03);
+}
+
+.home-sky-widget {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.55) 0%, transparent 52%),
+    linear-gradient(150deg, #9AC8F5 0%, #6AAEEB 48%, #448CE0 100%);
+  box-shadow: 0 14px 32px -10px rgba(68, 140, 224, 0.35);
+}
+
 /* Primary Floating Clear Frosted Liquid Glass Sheet */
 .lg-sheet {
   position: relative;

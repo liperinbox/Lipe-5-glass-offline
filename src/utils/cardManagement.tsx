@@ -22,7 +22,7 @@ export interface CardPresetDefinition {
   mutedTextColor: string;
   accentColor: string;
   borderColor: string;
-  themeKey: 'obsidian' | 'rose' | 'amber' | 'sky' | 'yellow' | 'coral' | 'midnight' | 'emerald';
+  themeKey: 'obsidian' | 'rose' | 'amber' | 'sky' | 'yellow' | 'blood' | 'coral' | 'midnight' | 'emerald';
   isLight?: boolean;
   linkedAppPresetId?: string;
   linkedAppDefaultName?: string;
@@ -98,6 +98,19 @@ export const CARD_PRESETS: CardPresetDefinition[] = [
     borderColor: '#FDE047',
     themeKey: 'yellow',
     isLight: true,
+  },
+  {
+    id: 'credit-blood',
+    kind: 'credit',
+    name: 'Blood Credit Card',
+    shortName: 'Blood Credit',
+    variantLabel: 'Blood Red',
+    variantColor: '#990F1B',
+    textColor: '#FFFFFF',
+    mutedTextColor: '#FFE4E6',
+    accentColor: '#FECDD3',
+    borderColor: '#7F1D1D',
+    themeKey: 'blood',
   },
   {
     id: 'debit-coral',
@@ -178,6 +191,21 @@ export const CARD_PRESETS: CardPresetDefinition[] = [
     isLight: true,
     linkedAppDefaultName: 'Yellow Savings',
     linkedAppDefaultColor: '#EAB308',
+  },
+  {
+    id: 'debit-blood',
+    kind: 'debit',
+    name: 'Blood Debit Card',
+    shortName: 'Blood Debit',
+    variantLabel: 'Blood Red',
+    variantColor: '#990F1B',
+    textColor: '#FFFFFF',
+    mutedTextColor: '#FFE4E6',
+    accentColor: '#FECDD3',
+    borderColor: '#7F1D1D',
+    themeKey: 'blood',
+    linkedAppDefaultName: 'Blood Red Savings',
+    linkedAppDefaultColor: '#990F1B',
   },
 ];
 
@@ -873,6 +901,16 @@ const MINI_CARD_GRADIENTS: Record<string, { bg: string; chip: string; border: st
     bg: 'linear-gradient(135deg, #2d6a62 0%, #1e524b 52%, #143d38 100%)',
     chip: 'linear-gradient(135deg, #eef2f7 0%, #c5ccd6 100%)',
     border: 'rgba(255,255,255,0.25)',
+  },
+  'credit-blood': {
+    bg: 'linear-gradient(135deg, #dc1c2e 0%, #8f0b17 52%, #3d0308 100%)',
+    chip: 'linear-gradient(135deg, #f7e6a8 0%, #d9b85c 100%)',
+    border: 'rgba(255,210,215,0.32)',
+  },
+  'debit-blood': {
+    bg: 'linear-gradient(135deg, #dc1c2e 0%, #8f0b17 52%, #3d0308 100%)',
+    chip: 'linear-gradient(135deg, #f7e6a8 0%, #d9b85c 100%)',
+    border: 'rgba(255,210,215,0.32)',
   },
 };
 

@@ -446,16 +446,25 @@ export const FriendBorrowModal: React.FC<FriendBorrowModalProps> = ({
             </button>
           </div>
 
-          {/* Bank / Savings Account to store it */}
+          {/* Savings Account to store it */}
           <div>
             <label
               htmlFor="friend-borrow-bank"
               className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
             >
               <Landmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-              <span>Store in Bank / Savings</span>
+              <span>Store in Savings Account</span>
             </label>
-            {savingsBanks.length > 0 ? (
+            {savingsBanks.length === 1 ? (
+              <div className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-slate-700 flex items-center justify-between gap-2">
+                <span className="truncate font-semibold text-slate-800">
+                  {savingsBanks[0].bank.name}
+                </span>
+                <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                  {formatPeso(savingsBanks[0].currentBalance)}
+                </span>
+              </div>
+            ) : savingsBanks.length > 1 ? (
               <select
                 id="friend-borrow-bank"
                 value={depositBankId}
@@ -467,15 +476,13 @@ export const FriendBorrowModal: React.FC<FriendBorrowModalProps> = ({
               >
                 {savingsBanks.map(({ bank, currentBalance }) => (
                   <option key={bank.id} value={bank.id}>
-                    {bank.name}
-                    {bank.id === defaultSavingsBankId ? ' (Default)' : ''} · Live{' '}
-                    {formatPeso(currentBalance)}
+                    {bank.name} · {formatPeso(currentBalance)}
                   </option>
                 ))}
               </select>
             ) : (
               <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs text-slate-500">
-                No savings banks yet — inflow will be added directly to your main Cashflow balance.
+                No savings account yet — inflow will be added directly to your main Cashflow balance.
               </p>
             )}
           </div>

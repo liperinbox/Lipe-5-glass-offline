@@ -27,6 +27,7 @@ interface TopNavProps {
   paymentPriorities: RankedPaymentPriority[];
   onJumpToRow: (row: ComputedTransactionRow) => void;
   onOpenCardPriority?: (card: UserCard) => void;
+  isHomeDotGrid?: boolean;
 }
 
 const PrioritySourceAvatar: React.FC<{ item: RankedPaymentPriority; compact?: boolean }> = ({
@@ -93,6 +94,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   paymentPriorities,
   onJumpToRow,
   onOpenCardPriority,
+  isHomeDotGrid = false,
 }) => {
   const [openAlerts, setOpenAlerts] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -127,7 +129,10 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <header className="relative z-30 pt-3.5 pb-2 px-4 sm:px-6 shrink-0">
       <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-        <BrandLogo variant="badge" imgClassName="h-7 sm:h-8 w-auto" />
+        <BrandLogo
+          variant={isHomeDotGrid ? 'bare' : 'badge'}
+          imgClassName="h-7 sm:h-8 w-auto"
+        />
 
         <div className="flex items-center gap-2.5">
           <PWAInstallButton variant="header" />
@@ -136,11 +141,24 @@ export const TopNav: React.FC<TopNavProps> = ({
               type="button"
               aria-label="Payment Priority"
               onClick={() => setOpenAlerts((prev) => !prev)}
-              className="relative w-11 h-11 flex items-center justify-center rounded-full lg-glass-control text-[#525866] cursor-pointer"
+              className={`relative flex items-center justify-center rounded-full cursor-pointer transition-transform duration-150 active:scale-95 ${
+                isHomeDotGrid
+                  ? 'w-10 h-10 sm:w-11 sm:h-11 home-widget-box text-[#18181B]'
+                  : 'w-11 h-11 lg-glass-control text-[#525866]'
+              }`}
             >
-              <Bell className="w-5 h-5 text-[#525866]" strokeWidth={2.05} />
+              <Bell
+                className={`w-5 h-5 ${isHomeDotGrid ? 'text-[#18181B]' : 'text-[#525866]'}`}
+                strokeWidth={2.05}
+              />
               {urgentCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#ff0000] text-white text-[11px] font-semibold tabular-nums flex items-center justify-center shadow-sm ring-2 ring-white/95">
+                <span
+                  className={`absolute flex items-center justify-center rounded-full bg-[#ff0000] text-white text-[11px] font-semibold tabular-nums shadow-sm ${
+                    isHomeDotGrid
+                      ? '-top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1'
+                      : '-top-1 -right-1 min-w-[20px] h-5 px-1 ring-2 ring-white/95'
+                  }`}
+                >
                   {urgentCount > 99 ? '99+' : urgentCount}
                 </span>
               )}
