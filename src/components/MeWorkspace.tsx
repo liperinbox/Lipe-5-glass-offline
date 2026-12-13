@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   Check,
   Copy,
   CreditCard,
@@ -53,6 +54,7 @@ interface MeWorkspaceProps {
   isAdmin?: boolean;
   onOpenCardsModal?: () => void;
   onOpenAutomationModal?: () => void;
+  onOpenCalendar?: () => void;
   onUpdateProfile: (profile: UserProfile) => void;
   onSaveSalary: (salary: SalaryConfig) => void;
   onDeleteSalary: (salaryId: string) => void;
@@ -72,6 +74,7 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   isAdmin = true,
   onOpenCardsModal,
   onOpenAutomationModal,
+  onOpenCalendar,
   onUpdateProfile,
   onSaveSalary,
   onDeleteSalary,
@@ -344,6 +347,23 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-label="Calendar"
+                title={
+                  state.calendarEnabled !== false
+                    ? 'Open Calendar'
+                    : 'Open Calendar (Inactive)'
+                }
+                onClick={() => onOpenCalendar?.()}
+                className={`w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  state.calendarEnabled !== false
+                    ? 'bg-[#E0F4FF]/85 hover:bg-[#C9ECFF] text-[#0369A1]'
+                    : 'bg-slate-100 hover:bg-slate-200/80 text-slate-400'
+                }`}
+              >
+                <CalendarDays className="w-4 h-4 shrink-0" />
+              </button>
               {isAdmin && (
                 <>
                   <button

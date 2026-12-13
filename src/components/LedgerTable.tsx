@@ -6,13 +6,14 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Copy,
   Edit2,
   EyeOff,
   Filter,
   GripVertical,
   Heart,
-  Landmark,
+  Layers,
   Minus,
   Plus,
   Repeat,
@@ -44,6 +45,13 @@ import {
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { UserAppLogo } from '../utils/phAppsCatalog';
 import { isDefaultAutomationTag } from '../utils/automationSync';
+import {
+  buildGroupedTimelineEntries,
+  CashflowMergedGroupEntry,
+  CashflowTimelineItem,
+  GroupedTimelineEntry,
+  ResolvedRowTag,
+} from '../utils/cashflowGrouping';
 import { findConnectedLoanBundle } from '../utils/loanGroup';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
@@ -94,21 +102,7 @@ interface FilterOptionItem {
   friend?: UserFriend;
 }
 
-type TimelineEntry =
-  | {
-      kind: 'tx';
-      key: string;
-      date: string;
-      monthKey: string;
-      row: ComputedTransactionRow;
-    }
-  | {
-      kind: 'today';
-      key: string;
-      date: string;
-      monthKey: string;
-      runningBalance: number;
-    };
+type TimelineEntry = CashflowTimelineItem;
 
 const SOURCE_KIND_LABEL: Record<TransactionSourceKind, string> = {
   app: 'App',
@@ -244,6 +238,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
   const [pendingDelete, setPendingDelete] = useState<
     | { kind: 'single'; tx: Transaction }
     | { kind: 'bulk'; count: number }
@@ -390,123 +385,6 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
 
   const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   const appMap = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
-
-  const resolvePaymentMethod = useCallback(
-    (
-      row: Transaction
-    ):
-      | { kind: 'card'; card: UserCard; label: string }
-      | { kind: 'app'; app: UserApp; label: string }
-      | { kind: 'default-bank'; label: string } => {
-      if (row.cardId) {
-        const card = cardMap.get(row.cardId);
-        if (card) {
-          return {
-            kind: 'card',
-            card,
-            label: row.isCardCreditCharge
-              ? `${card.name} (Credit)`
-              : card.name,
-          };
-        }
-      }
-      if (row.paymentMethodAppId) {
-        const app = appMap.get(row.paymentMethodAppId);
-        if (app) {
-          return { kind: 'app', app, label: app.name };
-        }
-      }
-      if (row.sourceKind === 'app' && row.sourceId) {
-        const app = appMap.get(row.sourceId);
-        if (app) {
-          return { kind: 'app', app, label: app.name };
-        }
-      }
-      if (!row.isLoan && row.cardPaymentForCardId) {
-        const card = cardMap.get(row.cardPaymentForCardId);
-        if (card) {
-          return { kind: 'card', card, label: card.name };
-        }
-      }
-      return { kind: 'default-bank', label: 'Payment method not set' };
-    },
-    [cardMap, appMap]
-  );
-
-  const renderPaymentMethodBadge = (
-    row: Transaction,
-    isPastDate: boolean,
-    isHidden: boolean,
-    compactMobile = false
-  ) => {
-    const resolved = resolvePaymentMethod(row);
-    if (resolved.kind === 'card') {
-      return (
-        <span
-          className={`inline-flex items-center shrink-0 ${
-            isHidden ? 'grayscale opacity-65' : ''
-          }`}
-          title={resolved.label}
-        >
-          <MiniCardArtwork
-            presetId={resolved.card.presetId}
-            className={
-              compactMobile
-                ? isPastDate
-                  ? 'w-[17px] h-[11px]'
-                  : 'w-[19px] h-3'
-                : isPastDate
-                  ? 'w-[18px] h-3'
-                  : 'w-5 h-3.5'
-            }
-          />
-        </span>
-      );
-    }
-    if (resolved.kind === 'app') {
-      return (
-        <span
-          className={`inline-flex items-center shrink-0 ${
-            isHidden ? 'grayscale opacity-65' : ''
-          }`}
-          title={resolved.label}
-        >
-          <UserAppLogo
-            app={resolved.app}
-            sizeClass={
-              compactMobile
-                ? isPastDate
-                  ? 'w-3.5 h-3.5 rounded-[4px]'
-                  : 'w-4 h-4 rounded-[5px]'
-                : isPastDate
-                  ? 'w-3.5 h-3.5 rounded-[4px]'
-                  : 'w-[18px] h-[18px] rounded-[5px]'
-            }
-            textClass="text-[7px] font-bold"
-          />
-        </span>
-      );
-    }
-    return (
-      <span
-        className="inline-flex items-center justify-center shrink-0"
-        title={resolved.label}
-      >
-        <Landmark
-          className={`${
-            compactMobile
-              ? isPastDate
-                ? 'w-3 h-3'
-                : 'w-3.5 h-3.5'
-              : isPastDate
-                ? 'w-3 h-3'
-                : 'w-3.5 h-3.5'
-          } ${isHidden ? 'text-slate-400' : 'text-[#31b5ff]'}`}
-          strokeWidth={2.2}
-        />
-      </span>
-    );
-  };
 
   const availableLogoOptions = useMemo(() => {
     const all = Array.from(itemLookup.values());
@@ -679,9 +557,110 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     [timelineEntries]
   );
 
+  const resolveRowTag = useCallback(
+    (row: ComputedTransactionRow): ResolvedRowTag | null => {
+      const assignedItem =
+        row.sourceKind && row.sourceId
+          ? itemLookup.get(`${row.sourceKind}:${row.sourceId}`)
+          : undefined;
+      if (assignedItem) {
+        return {
+          tagKey: `item:${assignedItem.kind}:${assignedItem.id}`,
+          tagName: assignedItem.name,
+        };
+      }
+      const isAutomationRow = Boolean(row.automationId);
+      if (
+        isAutomationRow &&
+        isDefaultAutomationTag(row.description, undefined, row.sourceKind)
+      ) {
+        const cleanDesc = row.description.trim();
+        if (cleanDesc) {
+          return {
+            tagKey: `auto:${cleanDesc.toLowerCase()}`,
+            tagName: cleanDesc,
+          };
+        }
+      }
+      return null;
+    },
+    [itemLookup]
+  );
+
+  const groupedTimelineEntries = useMemo<GroupedTimelineEntry[]>(
+    () => buildGroupedTimelineEntries(timelineEntries, resolveRowTag, hiddenIds, todayKey),
+    [timelineEntries, resolveRowTag, hiddenIds, todayKey]
+  );
+
+  useLayoutEffect(() => {
+    if (!highlightedTxId) return;
+    const parentGroup = groupedTimelineEntries.find(
+      (entry): entry is CashflowMergedGroupEntry =>
+        entry.kind === 'group' && entry.children.some((c) => c.id === highlightedTxId)
+    );
+    if (!parentGroup) return;
+    setExpandedGroupKeys((prev) => {
+      if (prev.has(parentGroup.key)) return prev;
+      const next = new Set(prev);
+      next.add(parentGroup.key);
+      return next;
+    });
+  }, [highlightedTxId, groupedTimelineEntries]);
+
+  const toggleGroupExpanded = useCallback((group: CashflowMergedGroupEntry) => {
+    setExpandedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(group.key)) {
+        next.delete(group.key);
+        setActiveRowId((cur) =>
+          cur && group.children.some((c) => c.id === cur) ? null : cur
+        );
+      } else {
+        next.add(group.key);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleGroupRowClick = useCallback(
+    (group: CashflowMergedGroupEntry) => {
+      if (isSelectionMode) {
+        if (group.selectableIds.length === 0) return;
+        const allGroupSelected = group.selectableIds.every((id) => selectedIds.has(id));
+        const next = new Set(selectedIds);
+        if (allGroupSelected) {
+          for (const id of group.selectableIds) next.delete(id);
+        } else {
+          for (const id of group.selectableIds) next.add(id);
+        }
+        onSelectAllVisible(Array.from(next));
+        return;
+      }
+      setActiveRowId(null);
+      toggleGroupExpanded(group);
+    },
+    [isSelectionMode, selectedIds, onSelectAllVisible, toggleGroupExpanded]
+  );
+
+  const getDistinctGroupTagItems = (group: CashflowMergedGroupEntry): FilterOptionItem[] => {
+    const seen = new Set<string>();
+    const items: FilterOptionItem[] = [];
+    for (const child of group.children) {
+      if (!child.sourceKind || !child.sourceId) continue;
+      const key = `${child.sourceKind}:${child.sourceId}`;
+      if (seen.has(key)) continue;
+      const item = itemLookup.get(key);
+      if (!item) continue;
+      seen.add(key);
+      items.push(item);
+      if (items.length >= 3) break;
+    }
+    return items;
+  };
+
   const monthGroups = useMemo(() => {
-    const groups: { monthKey: string; entries: TimelineEntry[] }[] = [];
-    for (const entry of timelineEntries) {
+    const groups: { monthKey: string; entries: GroupedTimelineEntry[] }[] = [];
+    for (const entry of groupedTimelineEntries) {
       const last = groups[groups.length - 1];
       if (!last || last.monthKey !== entry.monthKey) {
         groups.push({ monthKey: entry.monthKey, entries: [entry] });
@@ -690,7 +669,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
       }
     }
     return groups;
-  }, [timelineEntries]);
+  }, [groupedTimelineEntries]);
 
   const measureStickyOffsets = useCallback(() => {
     const scrollEl = tableScrollRef.current;
@@ -1044,7 +1023,11 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
       for (const { sourceId, newId } of createdPairs) {
         newIds.push(newId);
         aboveIds.push(sourceId);
-        const idx = flatEntries.findIndex((e) => e.kind === 'tx' && e.row.id === sourceId);
+        const idx = flatEntries.findIndex(
+          (e) =>
+            (e.kind === 'tx' && e.row.id === sourceId) ||
+            (e.kind === 'group' && e.children.some((c) => c.id === sourceId))
+        );
         if (idx >= 0 && idx + 1 < flatEntries.length) {
           belowKeys.push(flatEntries[idx + 1].key);
         }
@@ -2112,508 +2095,856 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                         );
                       }
 
-                      const { row } = entry;
-                      const isPastDate = row.date < todayKey;
-                      const isHighlighted = highlightedTxId === row.id;
-                      const isAutomationRow = Boolean(row.automationId);
-                      const isSelected = !isAutomationRow && selectedIds.has(row.id);
-                      const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
-                      const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
-                      const isLoanInflow = Boolean(row.isLoan && row.type === 'inflow' && !isCreditDisplay);
-                      const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
-                      const isBeingDragged = dragVisual?.row.id === row.id;
-                      const isPopped = !isSelectionMode && activeRowId === row.id;
-                      const hideDayButton = isPopped && !isAutomationRow;
-                      const isBubbleNew = bubbleNewIds.has(row.id);
-                      const isDragSettled = dragSettledIds.has(row.id);
-                      const isPartingAbove = partingAboveIds.has(row.id);
-                      const isPartingBelow = partingBelowKeys.has(entry.key);
-                      const isDropBefore =
-                        dragVisual !== null &&
-                        dropTarget?.rowId === row.id &&
-                        dropTarget.placement === 'before';
-                      const isDropAfter =
-                        dragVisual !== null &&
-                        dropTarget?.rowId === row.id &&
-                        dropTarget.placement === 'after';
-                      const assignedItem =
-                        row.sourceKind && row.sourceId
-                          ? itemLookup.get(`${row.sourceKind}:${row.sourceId}`)
-                          : undefined;
-                      const isRedDefaultAutoIcon =
-                        isAutomationRow &&
-                        (assignedItem?.kind === 'category'
-                          ? isDefaultAutomationTag(
-                              assignedItem.category?.name ?? assignedItem.name,
-                              assignedItem.category?.iconId,
-                              'category'
-                            )
-                          : !assignedItem &&
-                            isDefaultAutomationTag(row.description, undefined, row.sourceKind));
-                      const cellPy = isPastDate ? 'py-1.5' : 'py-2';
+                      const renderDesktopTxRow = (
+                        row: ComputedTransactionRow,
+                        rowEntryKey: string,
+                        isNestedChild = false
+                      ) => {
+                        const isPastDate = row.date < todayKey;
+                        const isHighlighted = highlightedTxId === row.id;
+                        const isAutomationRow = Boolean(row.automationId);
+                        const isSelected = !isAutomationRow && selectedIds.has(row.id);
+                        const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
+                        const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
+                        const isLoanInflow = Boolean(
+                          row.isLoan && row.type === 'inflow' && !isCreditDisplay
+                        );
+                        const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
+                        const isBeingDragged = dragVisual?.row.id === row.id;
+                        const isPopped = !isSelectionMode && activeRowId === row.id;
+                        const hideDayButton = isPopped && !isAutomationRow;
+                        const isBubbleNew = bubbleNewIds.has(row.id);
+                        const isDragSettled = dragSettledIds.has(row.id);
+                        const isPartingAbove = partingAboveIds.has(row.id);
+                        const isPartingBelow = partingBelowKeys.has(rowEntryKey);
+                        const isDropBefore =
+                          dragVisual !== null &&
+                          dropTarget?.rowId === row.id &&
+                          dropTarget.placement === 'before';
+                        const isDropAfter =
+                          dragVisual !== null &&
+                          dropTarget?.rowId === row.id &&
+                          dropTarget.placement === 'after';
+                        const assignedItem =
+                          row.sourceKind && row.sourceId
+                            ? itemLookup.get(`${row.sourceKind}:${row.sourceId}`)
+                            : undefined;
+                        const isRedDefaultAutoIcon =
+                          isAutomationRow &&
+                          (assignedItem?.kind === 'category'
+                            ? isDefaultAutomationTag(
+                                assignedItem.category?.name ?? assignedItem.name,
+                                assignedItem.category?.iconId,
+                                'category'
+                              )
+                            : !assignedItem &&
+                              isDefaultAutomationTag(row.description, undefined, row.sourceKind));
+                        const cellPy = isPastDate ? 'py-1.5' : 'py-2';
 
-                      return (
-                        <tr
-                          key={entry.key}
-                          id={`tx-row-${row.id}`}
-                          data-tx-row-id={row.id}
-                          data-tx-date={row.date}
-                          onClick={() => handleRowClick(row)}
-                          className={`${
-                            isPastDate ? 'text-[11.5px] leading-tight' : 'text-[13px] leading-snug'
-                          } transition-all duration-200 ease-out cursor-pointer ${
-                            isSelectionMode ? 'select-none' : ''
-                          } ${
-                            isBeingDragged
-                              ? 'opacity-30'
-                              : !isHidden &&
-                                  isPastDate &&
-                                  !isSelected &&
-                                  !isPopped &&
-                                  !isHighlighted &&
-                                  !isBubbleNew &&
-                                  !isDragSettled
-                                ? 'opacity-[0.82] hover:opacity-100'
-                                : ''
-                          } ${
-                            isSelected
-                              ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
-                              : isPopped && !isBeingDragged
-                                  ? `${
-                                      isHidden || isCreditDisplay
-                                        ? 'bg-slate-100'
+                        return (
+                          <tr
+                            key={rowEntryKey}
+                            id={`tx-row-${row.id}`}
+                            data-tx-row-id={row.id}
+                            data-tx-date={row.date}
+                            onClick={() => handleRowClick(row)}
+                            className={`${
+                              isPastDate ? 'text-[11.5px] leading-tight' : 'text-[13px] leading-snug'
+                            } transition-all duration-200 ease-out cursor-pointer ${
+                              isSelectionMode ? 'select-none' : ''
+                            } ${
+                              isBeingDragged
+                                ? 'opacity-30'
+                                : !isHidden &&
+                                    isPastDate &&
+                                    !isSelected &&
+                                    !isPopped &&
+                                    !isHighlighted &&
+                                    !isBubbleNew &&
+                                    !isDragSettled
+                                  ? 'opacity-[0.82] hover:opacity-100'
+                                  : ''
+                            } ${
+                              isSelected
+                                ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
+                                : isPopped && !isBeingDragged
+                                    ? `${
+                                        isHidden || isCreditDisplay
+                                          ? 'bg-slate-100'
+                                          : row.hearted
+                                            ? 'bg-[#FAF7C2]'
+                                            : isLoanOutflow
+                                              ? 'bg-[#fae6ff]'
+                                              : 'bg-white'
+                                      } relative z-10 -translate-y-[2px] shadow-[0_10px_28px_rgba(15,23,42,0.14)] ring-1 ring-[#31b5ff]/45`
+                                    : isHidden
+                                      ? 'bg-slate-100/95 hover:bg-slate-200/70'
+                                      : isCreditDisplay
+                                        ? 'bg-slate-100/75 hover:bg-slate-100'
                                         : row.hearted
-                                          ? 'bg-[#FAF7C2]'
+                                          ? 'bg-[#FAF7C2] hover:bg-[#F5F1B0]'
                                           : isLoanOutflow
-                                            ? 'bg-[#fae6ff]'
-                                            : 'bg-white'
-                                    } relative z-10 -translate-y-[2px] shadow-[0_10px_28px_rgba(15,23,42,0.14)] ring-1 ring-[#31b5ff]/45`
-                                  : isHidden
-                                    ? 'bg-slate-100/95 hover:bg-slate-200/70'
-                                    : isCreditDisplay
-                                      ? 'bg-slate-100/75 hover:bg-slate-100'
-                                      : row.hearted
-                                        ? 'bg-[#FAF7C2] hover:bg-[#F5F1B0]'
-                                        : isLoanOutflow
-                                          ? 'bg-[#fae6ff] hover:bg-[#f4d4ff]'
-                                          : isHighlighted
-                                            ? 'bg-[#E0F4FF]/50'
-                                            : 'hover:bg-slate-50/90'
-                          } ${isBubbleNew ? 'cashflow-row-bubble-born' : ''} ${
-                            isDragSettled ? 'cashflow-drag-settle' : ''
-                          } ${isPartingAbove ? 'cashflow-copy-part-above' : ''} ${
-                            isPartingBelow ? 'cashflow-copy-part-below' : ''
-                          } ${isDropBefore ? 'cashflow-drag-gap-before' : ''} ${
-                            isDropAfter ? 'cashflow-drag-gap-after' : ''
-                          }`}
-                        >
-                          {/* 1. Date (day of month — hides cleanly in place when popped on draggable rows; stays clickable on automation rows) */}
-                          <td
-                            className={`${cellPy} pl-4 pr-1 border-b border-slate-100 font-mono tabular-nums ${
-                              isHidden
-                                ? isPastDate
-                                  ? 'text-[10px] font-medium text-slate-400'
-                                  : 'text-[11px] font-semibold text-slate-400'
-                                : isPastDate
-                                  ? 'text-[10px] font-medium text-slate-500'
-                                  : 'text-[11px] font-semibold text-slate-600'
-                            } whitespace-nowrap w-px`}
-                            title={row.date}
+                                            ? 'bg-[#fae6ff] hover:bg-[#f4d4ff]'
+                                            : isHighlighted
+                                              ? 'bg-[#E0F4FF]/50'
+                                              : isNestedChild
+                                                ? 'bg-[#F4FAFF]/70 hover:bg-[#E0F4FF]/45'
+                                                : 'hover:bg-slate-50/90'
+                            } ${isBubbleNew ? 'cashflow-row-bubble-born' : ''} ${
+                              isDragSettled ? 'cashflow-drag-settle' : ''
+                            } ${isPartingAbove ? 'cashflow-copy-part-above' : ''} ${
+                              isPartingBelow ? 'cashflow-copy-part-below' : ''
+                            } ${isDropBefore ? 'cashflow-drag-gap-before' : ''} ${
+                              isDropAfter ? 'cashflow-drag-gap-after' : ''
+                            }`}
                           >
-                            <span className="inline-flex items-center gap-1.5">
-                              {isSelectionMode &&
-                                (isAutomationRow ? (
-                                  <Repeat
-                                    className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
+                            {/* 1. Date (day of month — hides cleanly in place when popped on draggable rows; stays clickable on automation rows) */}
+                            <td
+                              className={`${cellPy} ${isNestedChild ? 'pl-7' : 'pl-4'} pr-1 border-b border-slate-100 font-mono tabular-nums ${
+                                isHidden
+                                  ? isPastDate
+                                    ? 'text-[10px] font-medium text-slate-400'
+                                    : 'text-[11px] font-semibold text-slate-400'
+                                  : isPastDate
+                                    ? 'text-[10px] font-medium text-slate-500'
+                                    : 'text-[11px] font-semibold text-slate-600'
+                              } whitespace-nowrap w-px`}
+                              title={row.date}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                {isSelectionMode &&
+                                  (isAutomationRow ? (
+                                    <Repeat
+                                      className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
+                                    />
+                                  ) : (
+                                    <CheckCircle2
+                                      className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
+                                        isSelected ? 'text-[#0284C7]' : 'text-slate-300'
+                                      }`}
+                                    />
+                                  ))}
+                                {isNestedChild && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-1.5 h-1.5 rounded-full bg-[#31b5ff]/45 shrink-0"
                                   />
-                                ) : (
-                                  <CheckCircle2
-                                    className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
-                                      isSelected ? 'text-[#0284C7]' : 'text-slate-300'
-                                    }`}
-                                  />
-                                ))}
-                              <button
-                                type="button"
-                                aria-label={
-                                  isHidden
-                                    ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                    : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                }
-                                aria-pressed={isHidden}
-                                aria-hidden={hideDayButton}
-                                tabIndex={hideDayButton ? -1 : 0}
-                                title={
-                                  isHidden
-                                    ? 'Restore entry to running balance'
-                                    : 'Temporarily hide entry from running balance'
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleHide(row.id);
-                                }}
-                                className={`inline-flex items-center justify-center ${
-                                  isPastDate
-                                    ? 'min-w-[22px] min-h-[22px]'
-                                    : 'min-w-[24px] min-h-[24px]'
-                                } px-1 -mx-1 rounded-md hover:bg-slate-900/10 transition-opacity duration-150 cursor-pointer ${
-                                  hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                                }`}
-                              >
-                                {isHidden ? (
-                                  <EyeOff className="w-3 h-3 text-slate-400" />
-                                ) : (
-                                  <span>{formatDayOfMonth(row.date)}</span>
                                 )}
-                              </button>
-                            </span>
-                          </td>
-
-                          {/* 2. Tag (compact icon + tag name directly after Date) */}
-                          <td className={`${cellPy} pl-1 pr-1.5 border-b border-slate-100 whitespace-nowrap w-px`}>
-                            {assignedItem ? (
-                              <div
-                                className="inline-flex items-center gap-1.5 max-w-[120px]"
-                                title={assignedItem.name}
-                              >
-                                <span
-                                  className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
-                                >
-                                  {renderAssignedLogoBadge(
-                                    assignedItem,
-                                    true,
-                                    !isPastDate,
-                                    isPastDate,
-                                    isRedDefaultAutoIcon ? '#ff0000' : undefined
-                                  )}
-                                </span>
-                                <span
-                                  className={`${
+                                <button
+                                  type="button"
+                                  aria-label={
                                     isHidden
-                                      ? isPastDate
-                                        ? 'text-[10px] font-medium text-slate-400'
-                                        : 'text-[11px] font-medium text-slate-400'
-                                      : isPastDate
-                                        ? 'text-[10px] font-medium text-slate-500'
-                                        : 'text-[11px] font-medium text-gray-600'
-                                  } truncate`}
-                                >
-                                  {assignedItem.name}
-                                </span>
-                              </div>
-                            ) : isRedDefaultAutoIcon ? (
-                              <div
-                                className="inline-flex items-center gap-1.5 max-w-[120px]"
-                                title={row.description}
-                              >
-                                <span
-                                  className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
-                                >
-                                  {renderDefaultAutomationFallbackLogo(
-                                    row.description,
-                                    isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]',
-                                    'w-2.5 h-2.5'
-                                  )}
-                                </span>
-                                <span
-                                  className={`${
-                                    isHidden
-                                      ? isPastDate
-                                        ? 'text-[10px] font-medium text-slate-400'
-                                        : 'text-[11px] font-medium text-slate-400'
-                                      : isPastDate
-                                        ? 'text-[10px] font-medium text-slate-500'
-                                        : 'text-[11px] font-medium text-gray-600'
-                                  } truncate`}
-                                >
-                                  {row.description}
-                                </span>
-                              </div>
-                            ) : (
-                              <span
-                                className={`text-slate-300 ${
-                                  isPastDate ? 'text-[10px]' : 'text-[11px]'
-                                }`}
-                              >
-                                —
-                              </span>
-                            )}
-                          </td>
-
-                          {/* 3. Cashflow Amount + Inline Payment Method Icon */}
-                          <td
-                            className={`${cellPy} pl-1.5 pr-2 border-b border-slate-100 text-left font-mono tabular-nums ${
-                              isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
-                            } whitespace-nowrap w-px`}
-                          >
-                            <div className="inline-flex items-center gap-1.5">
-                              {renderPaymentMethodBadge(row, isPastDate, isHidden)}
-                              {row.type === 'inflow' ? (
-                                <span
-                                  className={`font-semibold ${
-                                    isHidden
-                                      ? 'text-slate-400'
-                                      : row.isCardCreditCharge || isCreditDisplay
-                                        ? 'text-slate-400'
-                                        : 'text-[#31b5ff]'
-                                  }`}
-                                  title={
-                                    isCreditDisplay
-                                      ? 'Credit loan record (display-only — does not affect Cashflow balance)'
-                                      : undefined
+                                      ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                      : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
                                   }
+                                  aria-pressed={isHidden}
+                                  aria-hidden={hideDayButton}
+                                  tabIndex={hideDayButton ? -1 : 0}
+                                  title={
+                                    isHidden
+                                      ? 'Restore entry to running balance'
+                                      : 'Temporarily hide entry from running balance'
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleHide(row.id);
+                                  }}
+                                  className={`inline-flex items-center justify-center ${
+                                    isPastDate
+                                      ? 'min-w-[22px] min-h-[22px]'
+                                      : 'min-w-[24px] min-h-[24px]'
+                                  } px-1 -mx-1 rounded-md hover:bg-slate-900/10 transition-opacity duration-150 cursor-pointer ${
+                                    hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                                  }`}
                                 >
-                                  +{formatPeso(row.amount)}
-                                </span>
+                                  {isHidden ? (
+                                    <EyeOff className="w-3 h-3 text-slate-400" />
+                                  ) : (
+                                    <span>{formatDayOfMonth(row.date)}</span>
+                                  )}
+                                </button>
+                              </span>
+                            </td>
+
+                            {/* 2. Tag (compact icon + tag name directly after Date) */}
+                            <td className={`${cellPy} pl-1 pr-1.5 border-b border-slate-100 whitespace-nowrap w-px`}>
+                              {assignedItem ? (
+                                <div
+                                  className="inline-flex items-center gap-1.5 max-w-[120px]"
+                                  title={assignedItem.name}
+                                >
+                                  <span
+                                    className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
+                                  >
+                                    {renderAssignedLogoBadge(
+                                      assignedItem,
+                                      true,
+                                      !isPastDate,
+                                      isPastDate,
+                                      isRedDefaultAutoIcon ? '#ff0000' : undefined
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`${
+                                      isHidden
+                                        ? isPastDate
+                                          ? 'text-[10px] font-medium text-slate-400'
+                                          : 'text-[11px] font-medium text-slate-400'
+                                        : isPastDate
+                                          ? 'text-[10px] font-medium text-slate-500'
+                                          : 'text-[11px] font-medium text-gray-600'
+                                    } truncate`}
+                                  >
+                                    {assignedItem.name}
+                                  </span>
+                                </div>
+                              ) : isRedDefaultAutoIcon ? (
+                                <div
+                                  className="inline-flex items-center gap-1.5 max-w-[120px]"
+                                  title={row.description}
+                                >
+                                  <span
+                                    className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
+                                  >
+                                    {renderDefaultAutomationFallbackLogo(
+                                      row.description,
+                                      isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]',
+                                      'w-2.5 h-2.5'
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`${
+                                      isHidden
+                                        ? isPastDate
+                                          ? 'text-[10px] font-medium text-slate-400'
+                                          : 'text-[11px] font-medium text-slate-400'
+                                        : isPastDate
+                                          ? 'text-[10px] font-medium text-slate-500'
+                                          : 'text-[11px] font-medium text-gray-600'
+                                    } truncate`}
+                                  >
+                                    {row.description}
+                                  </span>
+                                </div>
                               ) : (
                                 <span
-                                  className={`font-semibold ${
-                                    isHidden
-                                      ? 'text-slate-400'
-                                      : row.isCardCreditCharge || isCreditDisplay
-                                        ? 'text-slate-500'
-                                        : 'text-[#ff0000]'
+                                  className={`text-slate-300 ${
+                                    isPastDate ? 'text-[10px]' : 'text-[11px]'
                                   }`}
-                                  title={
-                                    row.isCardCreditCharge
-                                      ? 'Credit card charge (deferred from immediate cash deduction)'
-                                      : undefined
-                                  }
                                 >
-                                  -{formatPeso(row.amount)}
+                                  —
                                 </span>
                               )}
-                            </div>
-                          </td>
+                            </td>
 
-                          {/* 4. Running Net Balance */}
-                          <td
-                            className={`${cellPy} pl-2 pr-3 border-b border-slate-100 text-right font-mono tabular-nums ${
-                              isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
-                            } font-bold whitespace-nowrap w-px ${
-                              isHidden
-                                ? 'text-slate-400'
-                                : row.isNegativeBalance
-                                  ? 'text-[#ff0000]'
-                                  : isPastDate
-                                    ? 'text-slate-500'
-                                    : 'text-gray-600'
-                            }`}
-                          >
-                            {formatPeso(row.runningBalance)}
-                          </td>
-
-                          {/* 5. Description */}
-                          <td
-                            className={`${cellPy} pl-3 pr-2 border-b border-slate-100 ${
-                              isHidden || isCreditDisplay
-                                ? isPastDate
-                                  ? 'text-[11.5px] text-slate-400'
-                                  : 'text-[13px] text-slate-400'
-                                : isPastDate
-                                  ? 'text-[11.5px] text-slate-500'
-                                  : 'text-[13px] text-gray-600'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {(() => {
-                                const descTagItems = (row.descriptionTags ?? [])
-                                  .map((key) => itemLookup.get(key))
-                                  .filter((item): item is FilterOptionItem => Boolean(item));
-                                const autoTagText =
-                                  descTagItems.length > 0
-                                    ? descTagItems.map((t) => t.name).join(', ')
-                                    : '';
-                                const showDescText =
-                                  !autoTagText || row.description.trim() !== autoTagText;
-                                return (
-                                  <>
-                                    {descTagItems.length > 0 && (
-                                      <span className="inline-flex items-center gap-1 shrink-0">
-                                        {descTagItems.map((item) =>
-                                          renderLittleDescTagIcon(
-                                            item,
-                                            isPastDate,
-                                            isHidden || isCreditDisplay
-                                          )
-                                        )}
-                                      </span>
-                                    )}
-                                    {showDescText && (
-                                      <span className="font-medium">{row.description}</span>
-                                    )}
-                                  </>
-                                );
-                              })()}
-                              {isCreditDisplay && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-md border bg-slate-200/80 border-slate-300 text-slate-500 ${
-                                    isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
-                                  } font-bold leading-none shrink-0 select-none`}
-                                  title="Credit loan record (display-only — does not affect Cashflow balance)"
-                                >
-                                  credit
-                                </span>
-                              )}
-                              {isLoanInflow && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-md border ${
-                                    isHidden
-                                      ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                      : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
-                                  } ${
-                                    isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
-                                  } font-bold leading-none shrink-0 select-none`}
-                                  title="Loan inflow"
-                                >
-                                  loan
-                                </span>
-                              )}
-                              {row.businessLoanId && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-md border ${
-                                    isHidden
-                                      ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                      : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
-                                  } ${
-                                    isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
-                                  } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                                  title="Loan Business"
-                                >
-                                  Loan Business
-                                </span>
-                              )}
-                              {row.isNegativeBalance && !isHidden && (
-                                <span
-                                  className={`inline-flex items-center gap-1 ${
-                                    isPastDate ? 'text-[9.5px]' : 'text-[10.5px]'
-                                  } font-semibold text-[#ff0000] shrink-0`}
-                                  title="Negative running balance warning"
-                                >
-                                  <AlertTriangle className={isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
-                                  Negative
-                                </span>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* 6. Actions */}
-                          <td className={`${cellPy} pl-1.5 pr-4 border-b border-slate-100 text-right w-px`}>
-                            <div
-                              className={`relative inline-flex items-center justify-end ${
-                                isPastDate ? 'min-h-[26px]' : 'min-h-[30px]'
-                              }`}
+                            {/* 3. Cashflow Amount */}
+                            <td
+                              className={`${cellPy} pl-1.5 pr-2 border-b border-slate-100 text-left font-mono tabular-nums ${
+                                isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
+                              } whitespace-nowrap w-px`}
                             >
-                              <div
-                                className={`inline-flex items-center justify-end gap-0.5 transition-opacity duration-150 ${
-                                  isPopped ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                                }`}
-                              >
-                                {isAutomationRow ? (
-                                  <button
-                                    type="button"
+                              <div className="inline-flex items-center">
+                                {row.type === 'inflow' ? (
+                                  <span
+                                    className={`font-semibold ${
+                                      isHidden
+                                        ? 'text-slate-400'
+                                        : row.isCardCreditCharge || isCreditDisplay
+                                          ? 'text-slate-400'
+                                          : 'text-[#31b5ff]'
+                                    }`}
                                     title={
-                                      onOpenAutomation
-                                        ? `Open ${row.description} automation`
-                                        : 'Generated by automation'
+                                      isCreditDisplay
+                                        ? 'Credit loan record (display-only — does not affect Cashflow balance)'
+                                        : undefined
                                     }
-                                    aria-label={`Open ${row.description} automation`}
-                                    disabled={!onOpenAutomation}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (!onOpenAutomation || !row.automationId) return;
-                                      setActiveRowId(null);
-                                      onOpenAutomation(row.automationId);
-                                    }}
-                                    className={`${
-                                      isPastDate ? 'p-1' : 'p-1.5'
-                                    } rounded-lg ${
-                                      isHidden ? 'text-slate-400' : 'text-[#ff0000]'
-                                    } hover:text-white hover:bg-[#ff0000] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-[#ff0000]`}
                                   >
-                                    <Repeat className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
-                                  </button>
+                                    +{formatPeso(row.amount)}
+                                  </span>
                                 ) : (
-                                  <>
-                                    {row.hearted && (
-                                      <span
-                                        className={`p-1 inline-flex items-center justify-center ${
-                                          isHidden ? 'text-slate-400' : 'text-rose-500'
-                                        }`}
-                                        title="Highlighted row"
-                                      >
-                                        <Heart
-                                          className={`${
-                                            isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                                          } ${isHidden ? 'fill-slate-400' : 'fill-rose-500'}`}
-                                        />
-                                      </span>
-                                    )}
-                                    <button
-                                      type="button"
-                                      title="Copy entry below"
-                                      aria-label={`Copy ${row.description}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleInlineCopyRow(row);
-                                      }}
-                                      className={`${
-                                        isPastDate ? 'p-1' : 'p-1.5'
-                                      } rounded-lg ${
-                                        isHidden ? 'text-slate-400' : 'text-slate-500'
-                                      } hover:text-[#0284C7] hover:bg-[#E0F4FF]/60 transition-colors cursor-pointer`}
-                                    >
-                                      <Copy className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      title="Edit entry"
-                                      aria-label={`Edit ${row.description}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onEditTransaction(row);
-                                      }}
-                                      className={`${
-                                        isPastDate ? 'p-1' : 'p-1.5'
-                                      } rounded-lg ${
-                                        isHidden ? 'text-slate-400' : 'text-slate-500'
-                                      } hover:text-gray-700 hover:bg-slate-100 transition-colors cursor-pointer`}
-                                    >
-                                      <Edit2 className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      title="Delete entry"
-                                      aria-label={`Delete ${row.description}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setPendingDelete({ kind: 'single', tx: row });
-                                      }}
-                                      className={`${
-                                        isPastDate ? 'p-1' : 'p-1.5'
-                                      } rounded-lg ${
-                                        isHidden ? 'text-slate-400' : 'text-slate-500'
-                                      } hover:text-[#ff0000] hover:bg-rose-50 transition-colors cursor-pointer`}
-                                    >
-                                      <Trash2 className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
-                                    </button>
-                                  </>
+                                  <span
+                                    className={`font-semibold ${
+                                      isHidden
+                                        ? 'text-slate-400'
+                                        : row.isCardCreditCharge || isCreditDisplay
+                                          ? 'text-slate-500'
+                                          : 'text-[#ff0000]'
+                                    }`}
+                                    title={
+                                      row.isCardCreditCharge
+                                        ? 'Credit card charge (deferred from immediate cash deduction)'
+                                        : undefined
+                                    }
+                                  >
+                                    -{formatPeso(row.amount)}
+                                  </span>
                                 )}
                               </div>
+                            </td>
 
-                              <AnimatePresence>
-                                {isPopped &&
-                                  !isBeingDragged &&
-                                  renderFloatingCircleIcons(
-                                    row,
-                                    'absolute right-0 top-1/2 -translate-y-1/2 z-30',
-                                    true
+                            {/* 4. Running Net Balance */}
+                            <td
+                              className={`${cellPy} pl-2 pr-3 border-b border-slate-100 text-right font-mono tabular-nums ${
+                                isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
+                              } font-bold whitespace-nowrap w-px ${
+                                isHidden
+                                  ? 'text-slate-400'
+                                  : row.isNegativeBalance
+                                    ? 'text-[#ff0000]'
+                                    : isPastDate
+                                      ? 'text-slate-500'
+                                      : 'text-gray-600'
+                              }`}
+                            >
+                              {formatPeso(row.runningBalance)}
+                            </td>
+
+                            {/* 5. Description */}
+                            <td
+                              className={`${cellPy} pl-3 pr-2 border-b border-slate-100 ${
+                                isHidden || isCreditDisplay
+                                  ? isPastDate
+                                    ? 'text-[11.5px] text-slate-400'
+                                    : 'text-[13px] text-slate-400'
+                                  : isPastDate
+                                    ? 'text-[11.5px] text-slate-500'
+                                    : 'text-[13px] text-gray-600'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(() => {
+                                  const descTagItems = (row.descriptionTags ?? [])
+                                    .map((key) => itemLookup.get(key))
+                                    .filter((item): item is FilterOptionItem => Boolean(item));
+                                  const autoTagText =
+                                    descTagItems.length > 0
+                                      ? descTagItems.map((t) => t.name).join(', ')
+                                      : '';
+                                  const showDescText =
+                                    !autoTagText || row.description.trim() !== autoTagText;
+                                  return (
+                                    <>
+                                      {descTagItems.length > 0 && (
+                                        <span className="inline-flex items-center gap-1 shrink-0">
+                                          {descTagItems.map((item) =>
+                                            renderLittleDescTagIcon(
+                                              item,
+                                              isPastDate,
+                                              isHidden || isCreditDisplay
+                                            )
+                                          )}
+                                        </span>
+                                      )}
+                                      {showDescText && (
+                                        <span className="font-medium">{row.description}</span>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+                                {isCreditDisplay && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md border bg-slate-200/80 border-slate-300 text-slate-500 ${
+                                      isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
+                                    } font-bold leading-none shrink-0 select-none`}
+                                    title="Credit loan record (display-only — does not affect Cashflow balance)"
+                                  >
+                                    credit
+                                  </span>
+                                )}
+                                {isLoanInflow && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md border ${
+                                      isHidden
+                                        ? 'bg-slate-200/80 border-slate-300 text-slate-500'
+                                        : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
+                                    } ${
+                                      isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
+                                    } font-bold leading-none shrink-0 select-none`}
+                                    title="Loan inflow"
+                                  >
+                                    loan
+                                  </span>
+                                )}
+                                {row.businessLoanId && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md border ${
+                                      isHidden
+                                        ? 'bg-slate-200/80 border-slate-300 text-slate-500'
+                                        : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
+                                    } ${
+                                      isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
+                                    } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
+                                    title="Loan Business"
+                                  >
+                                    Loan Business
+                                  </span>
+                                )}
+                                {row.isNegativeBalance && !isHidden && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 ${
+                                      isPastDate ? 'text-[9.5px]' : 'text-[10.5px]'
+                                    } font-semibold text-[#ff0000] shrink-0`}
+                                    title="Negative running balance warning"
+                                  >
+                                    <AlertTriangle className={isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
+                                    Negative
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* 6. Actions */}
+                            <td className={`${cellPy} pl-1.5 pr-4 border-b border-slate-100 text-right w-px`}>
+                              <div
+                                className={`relative inline-flex items-center justify-end ${
+                                  isPastDate ? 'min-h-[26px]' : 'min-h-[30px]'
+                                }`}
+                              >
+                                <div
+                                  className={`inline-flex items-center justify-end gap-0.5 transition-opacity duration-150 ${
+                                    isPopped ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                                  }`}
+                                >
+                                  {isAutomationRow ? (
+                                    <button
+                                      type="button"
+                                      title={
+                                        onOpenAutomation
+                                          ? `Open ${row.description} automation`
+                                          : 'Generated by automation'
+                                      }
+                                      aria-label={`Open ${row.description} automation`}
+                                      disabled={!onOpenAutomation}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (!onOpenAutomation || !row.automationId) return;
+                                        setActiveRowId(null);
+                                        onOpenAutomation(row.automationId);
+                                      }}
+                                      className={`${
+                                        isPastDate ? 'p-1' : 'p-1.5'
+                                      } rounded-lg ${
+                                        isHidden ? 'text-slate-400' : 'text-[#ff0000]'
+                                      } hover:text-white hover:bg-[#ff0000] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-[#ff0000]`}
+                                    >
+                                      <Repeat className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                                    </button>
+                                  ) : (
+                                    <>
+                                      {row.hearted && (
+                                        <span
+                                          className={`p-1 inline-flex items-center justify-center ${
+                                            isHidden ? 'text-slate-400' : 'text-rose-500'
+                                          }`}
+                                          title="Highlighted row"
+                                        >
+                                          <Heart
+                                            className={`${
+                                              isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                            } ${isHidden ? 'fill-slate-400' : 'fill-rose-500'}`}
+                                          />
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        title="Copy entry below"
+                                        aria-label={`Copy ${row.description}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleInlineCopyRow(row);
+                                        }}
+                                        className={`${
+                                          isPastDate ? 'p-1' : 'p-1.5'
+                                        } rounded-lg ${
+                                          isHidden ? 'text-slate-400' : 'text-slate-500'
+                                        } hover:text-[#0284C7] hover:bg-[#E0F4FF]/60 transition-colors cursor-pointer`}
+                                      >
+                                        <Copy className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Edit entry"
+                                        aria-label={`Edit ${row.description}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onEditTransaction(row);
+                                        }}
+                                        className={`${
+                                          isPastDate ? 'p-1' : 'p-1.5'
+                                        } rounded-lg ${
+                                          isHidden ? 'text-slate-400' : 'text-slate-500'
+                                        } hover:text-gray-700 hover:bg-slate-100 transition-colors cursor-pointer`}
+                                      >
+                                        <Edit2 className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Delete entry"
+                                        aria-label={`Delete ${row.description}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPendingDelete({ kind: 'single', tx: row });
+                                        }}
+                                        className={`${
+                                          isPastDate ? 'p-1' : 'p-1.5'
+                                        } rounded-lg ${
+                                          isHidden ? 'text-slate-400' : 'text-slate-500'
+                                        } hover:text-[#ff0000] hover:bg-rose-50 transition-colors cursor-pointer`}
+                                      >
+                                        <Trash2 className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                                      </button>
+                                    </>
                                   )}
-                              </AnimatePresence>
-                            </div>
-                          </td>
-                        </tr>
-                      );
+                                </div>
+
+                                <AnimatePresence>
+                                  {isPopped &&
+                                    !isBeingDragged &&
+                                    renderFloatingCircleIcons(
+                                      row,
+                                      'absolute right-0 top-1/2 -translate-y-1/2 z-30',
+                                      true
+                                    )}
+                                </AnimatePresence>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      };
+
+                      if (entry.kind === 'group') {
+                        const isExpanded = expandedGroupKeys.has(entry.key);
+                        const isPastDate = entry.date < todayKey;
+                        const firstRow = entry.children[0];
+                        const assignedItem =
+                          firstRow.sourceKind && firstRow.sourceId
+                            ? itemLookup.get(`${firstRow.sourceKind}:${firstRow.sourceId}`)
+                            : undefined;
+                        const isRedDefaultAutoIcon =
+                          entry.isAllAutomation &&
+                          (assignedItem?.kind === 'category'
+                            ? isDefaultAutomationTag(
+                                assignedItem.category?.name ?? assignedItem.name,
+                                assignedItem.category?.iconId,
+                                'category'
+                              )
+                            : !assignedItem &&
+                              isDefaultAutomationTag(
+                                firstRow.description,
+                                undefined,
+                                firstRow.sourceKind
+                              ));
+                        const allGroupSelected =
+                          entry.selectableIds.length > 0 &&
+                          entry.selectableIds.every((id) => selectedIds.has(id));
+                        const someGroupSelected =
+                          !allGroupSelected &&
+                          entry.selectableIds.some((id) => selectedIds.has(id));
+                        const isPartingBelow = partingBelowKeys.has(entry.key);
+                        const cellPy = isPastDate ? 'py-1.5' : 'py-2';
+
+                        return (
+                          <React.Fragment key={entry.key}>
+                            <tr
+                              data-tx-group-key={entry.key}
+                              data-tx-date={entry.date}
+                              onClick={() => handleGroupRowClick(entry)}
+                              className={`${
+                                isPastDate ? 'text-[11.5px] leading-tight' : 'text-[13px] leading-snug'
+                              } transition-all duration-200 ease-out cursor-pointer ${
+                                isSelectionMode ? 'select-none' : ''
+                              } ${
+                                isPastDate && !allGroupSelected && !isExpanded
+                                  ? 'opacity-[0.86] hover:opacity-100'
+                                  : ''
+                              } ${
+                                allGroupSelected
+                                  ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
+                                  : someGroupSelected
+                                    ? 'bg-[#E0F4FF]/45'
+                                    : isExpanded
+                                      ? 'bg-[#EAF7FF]/85 hover:bg-[#E0F4FF]/80'
+                                      : entry.allHearted
+                                        ? 'bg-[#FAF7C2] hover:bg-[#F5F1B0]'
+                                        : entry.hasLoanOutflow
+                                          ? 'bg-[#fae6ff] hover:bg-[#f4d4ff]'
+                                          : 'hover:bg-[#E0F4FF]/35'
+                              } ${isPartingBelow ? 'cashflow-copy-part-below' : ''}`}
+                            >
+                              {/* 1. Date */}
+                              <td
+                                className={`${cellPy} pl-4 pr-1 border-b border-slate-100 font-mono tabular-nums ${
+                                  isPastDate
+                                    ? 'text-[10px] font-medium text-slate-500'
+                                    : 'text-[11px] font-semibold text-slate-600'
+                                } whitespace-nowrap w-px`}
+                                title={entry.date}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  {isSelectionMode &&
+                                    (entry.selectableIds.length === 0 ? (
+                                      <Repeat
+                                        className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
+                                      />
+                                    ) : (
+                                      <CheckCircle2
+                                        className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
+                                          allGroupSelected
+                                            ? 'text-[#0284C7]'
+                                            : someGroupSelected
+                                              ? 'text-[#38BDF8]'
+                                              : 'text-slate-300'
+                                        }`}
+                                      />
+                                    ))}
+                                  <span>{formatDayOfMonth(entry.date)}</span>
+                                </span>
+                              </td>
+
+                              {/* 2. Tag */}
+                              <td
+                                className={`${cellPy} pl-1 pr-1.5 border-b border-slate-100 whitespace-nowrap w-px`}
+                              >
+                                {entry.hasMultipleTags ? (
+                                  (() => {
+                                    const distinctItems = getDistinctGroupTagItems(entry);
+                                    return (
+                                      <div
+                                        className="inline-flex items-center gap-1.5 max-w-[132px]"
+                                        title={
+                                          distinctItems.length > 0
+                                            ? distinctItems.map((i) => i.name).join(', ')
+                                            : `${entry.children.length} entries`
+                                        }
+                                      >
+                                        {distinctItems.length > 0 ? (
+                                          <span className="inline-flex items-center -space-x-1 shrink-0">
+                                            {distinctItems.map((item) => (
+                                              <span
+                                                key={item.key}
+                                                className="inline-flex ring-1 ring-white rounded-[5px]"
+                                              >
+                                                {renderAssignedLogoBadge(
+                                                  item,
+                                                  true,
+                                                  false,
+                                                  isPastDate
+                                                )}
+                                              </span>
+                                            ))}
+                                          </span>
+                                        ) : (
+                                          <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                        )}
+                                        <span
+                                          className={`${
+                                            isPastDate
+                                              ? 'text-[10px] font-medium text-slate-500'
+                                              : 'text-[11px] font-semibold text-gray-700'
+                                          } truncate`}
+                                        >
+                                          {distinctItems.length > 1
+                                            ? `${distinctItems.length} tags`
+                                            : 'Day summary'}
+                                        </span>
+                                      </div>
+                                    );
+                                  })()
+                                ) : assignedItem ? (
+                                  <div
+                                    className="inline-flex items-center gap-1.5 max-w-[120px]"
+                                    title={assignedItem.name}
+                                  >
+                                    <span className="shrink-0">
+                                      {renderAssignedLogoBadge(
+                                        assignedItem,
+                                        true,
+                                        !isPastDate,
+                                        isPastDate,
+                                        isRedDefaultAutoIcon ? '#ff0000' : undefined
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`${
+                                        isPastDate
+                                          ? 'text-[10px] font-medium text-slate-500'
+                                          : 'text-[11px] font-semibold text-gray-700'
+                                      } truncate`}
+                                    >
+                                      {assignedItem.name}
+                                    </span>
+                                  </div>
+                                ) : isRedDefaultAutoIcon ? (
+                                  <div
+                                    className="inline-flex items-center gap-1.5 max-w-[120px]"
+                                    title={entry.tagName}
+                                  >
+                                    <span className="shrink-0">
+                                      {renderDefaultAutomationFallbackLogo(
+                                        entry.tagName,
+                                        isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]',
+                                        'w-2.5 h-2.5'
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`${
+                                        isPastDate
+                                          ? 'text-[10px] font-medium text-slate-500'
+                                          : 'text-[11px] font-semibold text-gray-700'
+                                      } truncate`}
+                                    >
+                                      {entry.tagName}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-gray-700">
+                                    {entry.tagName}
+                                  </span>
+                                )}
+                              </td>
+
+                              {/* 3. Summed / Net Cashflow Amount */}
+                              <td
+                                className={`${cellPy} pl-1.5 pr-2 border-b border-slate-100 text-left font-mono tabular-nums ${
+                                  isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
+                                } whitespace-nowrap w-px`}
+                              >
+                                <div className="inline-flex items-center">
+                                  {entry.hasMixedTypes && entry.sumAmount === 0 ? (
+                                    <span className="font-semibold text-slate-500">
+                                      {formatPeso(0)}
+                                    </span>
+                                  ) : entry.type === 'inflow' ? (
+                                    <span
+                                      className={`font-semibold ${
+                                        entry.allCardCreditCharge
+                                          ? 'text-slate-400'
+                                          : 'text-[#31b5ff]'
+                                      }`}
+                                    >
+                                      +{formatPeso(entry.sumAmount)}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`font-semibold ${
+                                        entry.allCardCreditCharge
+                                          ? 'text-slate-500'
+                                          : 'text-[#ff0000]'
+                                      }`}
+                                    >
+                                      -{formatPeso(entry.sumAmount)}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* 4. Ending Net Balance */}
+                              <td
+                                className={`${cellPy} pl-2 pr-3 border-b border-slate-100 text-right font-mono tabular-nums ${
+                                  isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
+                                } font-bold whitespace-nowrap w-px ${
+                                  entry.isNegativeBalance
+                                    ? 'text-[#ff0000]'
+                                    : isPastDate
+                                      ? 'text-slate-500'
+                                      : 'text-gray-600'
+                                }`}
+                              >
+                                {formatPeso(entry.endingBalance)}
+                              </td>
+
+                              {/* 5. Description (unboxed inline summary — zero pill clutter) */}
+                              <td
+                                className={`${cellPy} pl-3 pr-2 border-b border-slate-100 ${
+                                  isPastDate
+                                    ? 'text-[11.5px] text-slate-500'
+                                    : 'text-[13px] text-gray-600'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-[#0284C7]">
+                                    {entry.children.length} entries
+                                  </span>
+                                  {entry.descriptionPreview && (
+                                    <>
+                                      <span className="text-slate-300" aria-hidden="true">
+                                        ·
+                                      </span>
+                                      <span className="font-medium text-slate-600 truncate max-w-[260px] lg:max-w-[380px]">
+                                        {entry.descriptionPreview}
+                                      </span>
+                                    </>
+                                  )}
+                                  {entry.isNegativeBalance && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 ${
+                                        isPastDate ? 'text-[9.5px]' : 'text-[10.5px]'
+                                      } font-semibold text-[#ff0000] shrink-0`}
+                                      title="Negative running balance warning"
+                                    >
+                                      <AlertTriangle
+                                        className={isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'}
+                                      />
+                                      Negative
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* 6. Actions (Expand / Minimize Disclosure Control) */}
+                              <td
+                                className={`${cellPy} pl-1.5 pr-4 border-b border-slate-100 text-right w-px`}
+                              >
+                                <div
+                                  className={`inline-flex items-center justify-end gap-1 ${
+                                    isPastDate ? 'min-h-[26px]' : 'min-h-[30px]'
+                                  }`}
+                                >
+                                  {entry.anyHearted && (
+                                    <span
+                                      className="p-1 inline-flex items-center justify-center text-rose-500"
+                                      title="Contains highlighted entry"
+                                    >
+                                      <Heart
+                                        className={`${
+                                          isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                        } fill-rose-500`}
+                                      />
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    aria-label={
+                                      isExpanded
+                                        ? `Minimize ${entry.children.length} ${entry.tagName} entries on ${formatHumanDate(entry.date)}`
+                                        : `View ${entry.children.length} ${entry.tagName} entries on ${formatHumanDate(entry.date)}`
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleGroupExpanded(entry);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#0284C7] hover:bg-[#E0F4FF]/80 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>{isExpanded ? 'Minimize' : 'View'}</span>
+                                    {isExpanded ? (
+                                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                                    )}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded &&
+                              entry.children.map((childRow) =>
+                                renderDesktopTxRow(childRow, `tx-${childRow.id}`, true)
+                              )}
+                          </React.Fragment>
+                        );
+                      }
+
+                      return renderDesktopTxRow(entry.row, entry.key, false);
                     })}
                   </tbody>
                 );
@@ -2730,321 +3061,548 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                       );
                     }
 
-                    const { row } = entry;
-                    const isPastDate = row.date < todayKey;
-                    const isAutomationRow = Boolean(row.automationId);
-                    const isSelected = !isAutomationRow && selectedIds.has(row.id);
-                    const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
-                    const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
-                    const isLoanInflow = Boolean(row.isLoan && row.type === 'inflow' && !isCreditDisplay);
-                    const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
-                    const isBeingDragged = dragVisual?.row.id === row.id;
-                    const isPopped = !isSelectionMode && activeRowId === row.id;
-                    const hideDayButton = isPopped && !isAutomationRow;
-                    const isBubbleNew = bubbleNewIds.has(row.id);
-                    const isDragSettled = dragSettledIds.has(row.id);
-                    const isPartingAbove = partingAboveIds.has(row.id);
-                    const isPartingBelow = partingBelowKeys.has(entry.key);
-                    const isDropBefore =
-                      dragVisual !== null &&
-                      dropTarget?.rowId === row.id &&
-                      dropTarget.placement === 'before';
-                    const isDropAfter =
-                      dragVisual !== null &&
-                      dropTarget?.rowId === row.id &&
-                      dropTarget.placement === 'after';
-                    const assignedItem =
-                      row.sourceKind && row.sourceId
-                        ? itemLookup.get(`${row.sourceKind}:${row.sourceId}`)
-                        : undefined;
-                    const isRedDefaultAutoIcon =
-                      isAutomationRow &&
-                      (assignedItem?.kind === 'category'
-                        ? isDefaultAutomationTag(
-                            assignedItem.category?.name ?? assignedItem.name,
-                            assignedItem.category?.iconId,
-                            'category'
-                          )
-                        : !assignedItem &&
-                          isDefaultAutomationTag(row.description, undefined, row.sourceKind));
-                    const displayTagName = assignedItem?.name ?? row.description;
+                    const renderMobileTxRow = (
+                      row: ComputedTransactionRow,
+                      rowEntryKey: string,
+                      isNestedChild = false
+                    ) => {
+                      const isPastDate = row.date < todayKey;
+                      const isAutomationRow = Boolean(row.automationId);
+                      const isSelected = !isAutomationRow && selectedIds.has(row.id);
+                      const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
+                      const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
+                      const isLoanInflow = Boolean(
+                        row.isLoan && row.type === 'inflow' && !isCreditDisplay
+                      );
+                      const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
+                      const isBeingDragged = dragVisual?.row.id === row.id;
+                      const isPopped = !isSelectionMode && activeRowId === row.id;
+                      const hideDayButton = isPopped && !isAutomationRow;
+                      const isBubbleNew = bubbleNewIds.has(row.id);
+                      const isDragSettled = dragSettledIds.has(row.id);
+                      const isPartingAbove = partingAboveIds.has(row.id);
+                      const isPartingBelow = partingBelowKeys.has(rowEntryKey);
+                      const isDropBefore =
+                        dragVisual !== null &&
+                        dropTarget?.rowId === row.id &&
+                        dropTarget.placement === 'before';
+                      const isDropAfter =
+                        dragVisual !== null &&
+                        dropTarget?.rowId === row.id &&
+                        dropTarget.placement === 'after';
+                      const assignedItem =
+                        row.sourceKind && row.sourceId
+                          ? itemLookup.get(`${row.sourceKind}:${row.sourceId}`)
+                          : undefined;
+                      const isRedDefaultAutoIcon =
+                        isAutomationRow &&
+                        (assignedItem?.kind === 'category'
+                          ? isDefaultAutomationTag(
+                              assignedItem.category?.name ?? assignedItem.name,
+                              assignedItem.category?.iconId,
+                              'category'
+                            )
+                          : !assignedItem &&
+                            isDefaultAutomationTag(row.description, undefined, row.sourceKind));
+                      const displayTagName = assignedItem?.name ?? row.description;
 
-                    return (
-                      <div
-                        key={entry.key}
-                        id={`tx-row-m-${row.id}`}
-                        data-tx-row-id={row.id}
-                        data-tx-date={row.date}
-                        onClick={() => handleRowClick(row)}
-                        className={`relative px-3.5 ${
-                          isPastDate ? 'py-1.5' : 'py-2'
-                        } transition-all duration-200 ease-out cursor-pointer ${
-                          isSelectionMode ? 'select-none' : ''
-                        } ${
-                          isBeingDragged
-                            ? 'opacity-30'
-                            : !isHidden &&
-                                isPastDate &&
-                                !isSelected &&
-                                !isPopped &&
-                                !isBubbleNew &&
-                                !isDragSettled
-                              ? 'opacity-[0.82] active:opacity-100'
-                              : ''
-                        } ${
-                          isSelected
-                            ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
-                            : isPopped && !isBeingDragged
-                              ? `${
-                                  isHidden || isCreditDisplay
-                                    ? 'bg-slate-100'
+                      return (
+                        <div
+                          key={rowEntryKey}
+                          id={`tx-row-m-${row.id}`}
+                          data-tx-row-id={row.id}
+                          data-tx-date={row.date}
+                          onClick={() => handleRowClick(row)}
+                          className={`relative ${isNestedChild ? 'pl-7 pr-3.5' : 'px-3.5'} ${
+                            isPastDate ? 'py-1.5' : 'py-2'
+                          } min-h-[46px] transition-all duration-200 ease-out cursor-pointer ${
+                            isSelectionMode ? 'select-none' : ''
+                          } ${
+                            isBeingDragged
+                              ? 'opacity-30'
+                              : !isHidden &&
+                                  isPastDate &&
+                                  !isSelected &&
+                                  !isPopped &&
+                                  !isBubbleNew &&
+                                  !isDragSettled
+                                ? 'opacity-[0.82] active:opacity-100'
+                                : ''
+                          } ${
+                            isSelected
+                              ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
+                              : isPopped && !isBeingDragged
+                                ? `${
+                                    isHidden || isCreditDisplay
+                                      ? 'bg-slate-100'
+                                      : row.hearted
+                                        ? 'bg-[#FAF7C2]'
+                                        : isLoanOutflow
+                                          ? 'bg-[#fae6ff]'
+                                          : 'bg-white'
+                                  } z-10 -translate-y-0.5 rounded-xl shadow-[0_10px_28px_rgba(15,23,42,0.16)] ring-1 ring-[#31b5ff]/50`
+                                : isHidden
+                                  ? 'bg-slate-100/95'
+                                  : isCreditDisplay
+                                    ? 'bg-slate-100/75'
                                     : row.hearted
                                       ? 'bg-[#FAF7C2]'
                                       : isLoanOutflow
                                         ? 'bg-[#fae6ff]'
-                                        : 'bg-white'
-                                } z-10 -translate-y-0.5 rounded-xl shadow-[0_10px_28px_rgba(15,23,42,0.16)] ring-1 ring-[#31b5ff]/50`
-                              : isHidden
-                                ? 'bg-slate-100/95'
-                                : isCreditDisplay
-                                  ? 'bg-slate-100/75'
-                                  : row.hearted
-                                    ? 'bg-[#FAF7C2]'
-                                    : isLoanOutflow
-                                      ? 'bg-[#fae6ff]'
-                                      : ''
-                        } ${isBubbleNew ? 'cashflow-mobile-bubble-born' : ''} ${
-                          isDragSettled ? 'cashflow-drag-settle' : ''
-                        } ${isPartingAbove ? 'cashflow-copy-part-above' : ''} ${
-                          isPartingBelow ? 'cashflow-copy-part-below' : ''
-                        } ${isDropBefore ? 'cashflow-drag-gap-before' : ''} ${
-                          isDropAfter ? 'cashflow-drag-gap-after' : ''
-                        }`}
-                      >
-                        <div className="cashflow-mobile-bubble-inner flex items-center justify-between gap-2.5">
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            {isSelectionMode &&
-                              (isAutomationRow ? (
-                                <Repeat
-                                  className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
-                                />
-                              ) : (
-                                <CheckCircle2
-                                  className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
-                                    isSelected ? 'text-[#0284C7]' : 'text-slate-300'
-                                  }`}
-                                />
-                              ))}
-                            <button
-                              type="button"
-                              aria-label={
-                                isHidden
-                                  ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                  : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
-                              }
-                              aria-pressed={isHidden}
-                              aria-hidden={hideDayButton}
-                              tabIndex={hideDayButton ? -1 : 0}
-                              title={
-                                isHidden
-                                  ? 'Restore entry to running balance'
-                                  : 'Temporarily hide entry from running balance'
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleHide(row.id);
-                              }}
-                              className={`inline-flex items-center justify-center ${
-                                isHidden
-                                  ? isPastDate
-                                    ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-400'
-                                    : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-400'
-                                  : isPastDate
-                                    ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-500'
-                                    : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-600'
-                              } -ml-1 rounded-lg font-mono tabular-nums hover:bg-slate-900/10 transition-opacity duration-150 shrink-0 cursor-pointer ${
-                                hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                              }`}
-                            >
-                              {isHidden ? (
-                                <EyeOff
-                                  className={`${
-                                    isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'
-                                  } text-slate-400`}
-                                />
-                              ) : (
-                                <span>{formatDayOfMonth(row.date)}</span>
-                              )}
-                            </button>
-                            {assignedItem ? (
-                              <span
-                                className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
-                              >
-                                {renderAssignedLogoBadge(
-                                  assignedItem,
-                                  true,
-                                  isPastDate,
-                                  false,
-                                  isRedDefaultAutoIcon ? '#ff0000' : undefined
-                                )}
-                              </span>
-                            ) : isRedDefaultAutoIcon ? (
-                              <span
-                                className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
-                              >
-                                {renderDefaultAutomationFallbackLogo(
-                                  row.description,
-                                  isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5',
-                                  isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                                )}
-                              </span>
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                {(() => {
-                                  const descTagItems = (row.descriptionTags ?? [])
-                                    .map((key) => itemLookup.get(key))
-                                    .filter((item): item is FilterOptionItem => Boolean(item));
-                                  const autoTagText =
-                                    descTagItems.length > 0
-                                      ? descTagItems.map((t) => t.name).join(', ')
-                                      : '';
-                                  const showMobileText =
-                                    Boolean(assignedItem) ||
-                                    !autoTagText ||
-                                    row.description.trim() !== autoTagText;
-                                  return (
-                                    <>
-                                      {descTagItems.length > 0 && (
-                                        <span className="inline-flex items-center gap-0.5 shrink-0">
-                                          {descTagItems.map((item) =>
-                                            renderLittleDescTagIcon(item, true, isHidden)
-                                          )}
-                                        </span>
-                                      )}
-                                      {showMobileText && (
-                                        <span
-                                          className={`block ${
-                                            isHidden || isCreditDisplay
-                                              ? isPastDate
-                                                ? 'text-[11px] font-medium text-slate-400'
-                                                : 'text-xs font-semibold text-slate-400'
-                                              : isPastDate
-                                                ? 'text-[11px] font-medium text-slate-500'
-                                                : 'text-xs font-semibold text-gray-600'
-                                          } truncate leading-tight`}
-                                        >
-                                          {displayTagName}
-                                        </span>
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                                {isCreditDisplay && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md border bg-slate-200/80 border-slate-300 text-slate-500 ${
-                                      isPastDate ? 'text-[8px]' : 'text-[9px]'
-                                    } font-bold leading-none shrink-0 select-none`}
-                                    title="Credit loan record (display-only — does not affect Cashflow balance)"
-                                  >
-                                    credit
-                                  </span>
-                                )}
-                                {isLoanInflow && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md border ${
-                                      isHidden
-                                        ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                        : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
-                                    } ${
-                                      isPastDate ? 'text-[8px]' : 'text-[9px]'
-                                    } font-bold leading-none shrink-0 select-none`}
-                                    title="Loan inflow"
-                                  >
-                                    loan
-                                  </span>
-                                )}
-                                {row.businessLoanId && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md border ${
-                                      isHidden
-                                        ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                        : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
-                                    } ${
-                                      isPastDate ? 'text-[8px]' : 'text-[9px]'
-                                    } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                                    title="Loan Business"
-                                  >
-                                    Loan Business
-                                  </span>
-                                )}
-                                {row.hearted && !isPopped && (
-                                  <Heart
-                                    className={`${
-                                      isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                                    } shrink-0 ${
-                                      isHidden
-                                        ? 'fill-slate-400 text-slate-400'
-                                        : 'fill-rose-500 text-rose-500'
+                                        : isNestedChild
+                                          ? 'bg-[#F4FAFF]/70'
+                                          : ''
+                          } ${isBubbleNew ? 'cashflow-mobile-bubble-born' : ''} ${
+                            isDragSettled ? 'cashflow-drag-settle' : ''
+                          } ${isPartingAbove ? 'cashflow-copy-part-above' : ''} ${
+                            isPartingBelow ? 'cashflow-copy-part-below' : ''
+                          } ${isDropBefore ? 'cashflow-drag-gap-before' : ''} ${
+                            isDropAfter ? 'cashflow-drag-gap-after' : ''
+                          }`}
+                        >
+                          <div className="cashflow-mobile-bubble-inner flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              {isSelectionMode &&
+                                (isAutomationRow ? (
+                                  <Repeat
+                                    className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
+                                  />
+                                ) : (
+                                  <CheckCircle2
+                                    className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
+                                      isSelected ? 'text-[#0284C7]' : 'text-slate-300'
                                     }`}
                                   />
-                                )}
-                              </div>
-                              <div className="inline-flex items-center gap-1.5 mt-0.5">
-                                {renderPaymentMethodBadge(row, isPastDate, isHidden || isCreditDisplay, true)}
+                                ))}
+                              {isNestedChild && (
                                 <span
-                                  className={`${
-                                    isPastDate ? 'text-[10px]' : 'text-[11px]'
-                                  } font-mono tabular-nums font-bold leading-tight ${
-                                    isHidden
-                                      ? 'text-slate-400'
-                                      : row.isCardCreditCharge || isCreditDisplay
-                                        ? 'text-slate-400'
-                                        : row.type === 'inflow'
-                                          ? 'text-[#31b5ff]'
-                                          : 'text-[#ff0000]'
-                                  }`}
+                                  aria-hidden="true"
+                                  className="w-1.5 h-1.5 rounded-full bg-[#31b5ff]/45 shrink-0"
+                                />
+                              )}
+                              <button
+                                type="button"
+                                aria-label={
+                                  isHidden
+                                    ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                    : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                }
+                                aria-pressed={isHidden}
+                                aria-hidden={hideDayButton}
+                                tabIndex={hideDayButton ? -1 : 0}
+                                title={
+                                  isHidden
+                                    ? 'Restore entry to running balance'
+                                    : 'Temporarily hide entry from running balance'
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleHide(row.id);
+                                }}
+                                className={`inline-flex items-center justify-center ${
+                                  isHidden
+                                    ? isPastDate
+                                      ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-400'
+                                      : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-400'
+                                    : isPastDate
+                                      ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-500'
+                                      : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-600'
+                                } -ml-1 rounded-lg font-mono tabular-nums hover:bg-slate-900/10 transition-opacity duration-150 shrink-0 cursor-pointer ${
+                                  hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                                }`}
+                              >
+                                {isHidden ? (
+                                  <EyeOff
+                                    className={`${
+                                      isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'
+                                    } text-slate-400`}
+                                  />
+                                ) : (
+                                  <span>{formatDayOfMonth(row.date)}</span>
+                                )}
+                              </button>
+                              {assignedItem ? (
+                                <span
+                                  className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
                                 >
-                                  {row.type === 'inflow' ? '+' : '-'}
-                                  {formatPeso(row.amount)}
+                                  {renderAssignedLogoBadge(
+                                    assignedItem,
+                                    true,
+                                    isPastDate,
+                                    false,
+                                    isRedDefaultAutoIcon ? '#ff0000' : undefined
+                                  )}
                                 </span>
+                              ) : isRedDefaultAutoIcon ? (
+                                <span
+                                  className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
+                                >
+                                  {renderDefaultAutomationFallbackLogo(
+                                    row.description,
+                                    isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5',
+                                    isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                  )}
+                                </span>
+                              ) : null}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {(() => {
+                                    const descTagItems = (row.descriptionTags ?? [])
+                                      .map((key) => itemLookup.get(key))
+                                      .filter((item): item is FilterOptionItem => Boolean(item));
+                                    const autoTagText =
+                                      descTagItems.length > 0
+                                        ? descTagItems.map((t) => t.name).join(', ')
+                                        : '';
+                                    const showMobileText =
+                                      Boolean(assignedItem) ||
+                                      !autoTagText ||
+                                      row.description.trim() !== autoTagText;
+                                    return (
+                                      <>
+                                        {descTagItems.length > 0 && (
+                                          <span className="inline-flex items-center gap-0.5 shrink-0">
+                                            {descTagItems.map((item) =>
+                                              renderLittleDescTagIcon(item, true, isHidden)
+                                            )}
+                                          </span>
+                                        )}
+                                        {showMobileText && (
+                                          <span
+                                            className={`block ${
+                                              isHidden || isCreditDisplay
+                                                ? isPastDate
+                                                  ? 'text-[11px] font-medium text-slate-400'
+                                                  : 'text-xs font-semibold text-slate-400'
+                                                : isPastDate
+                                                  ? 'text-[11px] font-medium text-slate-500'
+                                                  : 'text-xs font-semibold text-gray-600'
+                                            } truncate leading-tight`}
+                                          >
+                                            {isNestedChild && row.description.trim()
+                                              ? row.description
+                                              : displayTagName}
+                                          </span>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
+                                  {isCreditDisplay && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md border bg-slate-200/80 border-slate-300 text-slate-500 ${
+                                        isPastDate ? 'text-[8px]' : 'text-[9px]'
+                                      } font-bold leading-none shrink-0 select-none`}
+                                      title="Credit loan record (display-only — does not affect Cashflow balance)"
+                                    >
+                                      credit
+                                    </span>
+                                  )}
+                                  {isLoanInflow && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md border ${
+                                        isHidden
+                                          ? 'bg-slate-200/80 border-slate-300 text-slate-500'
+                                          : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
+                                      } ${
+                                        isPastDate ? 'text-[8px]' : 'text-[9px]'
+                                      } font-bold leading-none shrink-0 select-none`}
+                                      title="Loan inflow"
+                                    >
+                                      loan
+                                    </span>
+                                  )}
+                                  {row.businessLoanId && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md border ${
+                                        isHidden
+                                          ? 'bg-slate-200/80 border-slate-300 text-slate-500'
+                                          : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
+                                      } ${
+                                        isPastDate ? 'text-[8px]' : 'text-[9px]'
+                                      } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
+                                      title="Loan Business"
+                                    >
+                                      Loan Business
+                                    </span>
+                                  )}
+                                  {row.hearted && !isPopped && (
+                                    <Heart
+                                      className={`${
+                                        isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                      } shrink-0 ${
+                                        isHidden
+                                          ? 'fill-slate-400 text-slate-400'
+                                          : 'fill-rose-500 text-rose-500'
+                                      }`}
+                                    />
+                                  )}
+                                </div>
+                                <div className="inline-flex items-center mt-0.5">
+                                  <span
+                                    className={`${
+                                      isPastDate ? 'text-[10px]' : 'text-[11px]'
+                                    } font-mono tabular-nums font-bold leading-tight ${
+                                      isHidden
+                                        ? 'text-slate-400'
+                                        : row.isCardCreditCharge || isCreditDisplay
+                                          ? 'text-slate-400'
+                                          : row.type === 'inflow'
+                                            ? 'text-[#31b5ff]'
+                                            : 'text-[#ff0000]'
+                                    }`}
+                                  >
+                                    {row.type === 'inflow' ? '+' : '-'}
+                                    {formatPeso(row.amount)}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          <div
-                            className={`text-right shrink-0 transition-opacity duration-150 ${
-                              isPopped && !isBeingDragged ? 'opacity-15' : 'opacity-100'
-                            }`}
-                          >
                             <div
-                              className={`${
-                                isPastDate ? 'text-[11px]' : 'text-xs'
-                              } font-mono tabular-nums font-bold ${
-                                isHidden
-                                  ? 'text-slate-400'
-                                  : row.isNegativeBalance
-                                    ? 'text-[#ff0000]'
-                                    : isPastDate
-                                      ? 'text-slate-500'
-                                      : 'text-gray-600'
+                              className={`text-right shrink-0 transition-opacity duration-150 ${
+                                isPopped && !isBeingDragged ? 'opacity-15' : 'opacity-100'
                               }`}
                             >
-                              {formatPeso(row.runningBalance)}
+                              <div
+                                className={`${
+                                  isPastDate ? 'text-[11px]' : 'text-xs'
+                                } font-mono tabular-nums font-bold ${
+                                  isHidden
+                                    ? 'text-slate-400'
+                                    : row.isNegativeBalance
+                                      ? 'text-[#ff0000]'
+                                      : isPastDate
+                                        ? 'text-slate-500'
+                                        : 'text-gray-600'
+                                }`}
+                              >
+                                {formatPeso(row.runningBalance)}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <AnimatePresence>
-                          {isPopped &&
-                            !isBeingDragged &&
-                            renderFloatingCircleIcons(
-                              row,
-                              'absolute right-2.5 top-1/2 -translate-y-1/2 z-30'
+                          <AnimatePresence>
+                            {isPopped &&
+                              !isBeingDragged &&
+                              renderFloatingCircleIcons(
+                                row,
+                                'absolute right-2.5 top-1/2 -translate-y-1/2 z-30'
+                              )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    };
+
+                    if (entry.kind === 'group') {
+                      const isExpanded = expandedGroupKeys.has(entry.key);
+                      const isPastDate = entry.date < todayKey;
+                      const firstRow = entry.children[0];
+                      const assignedItem =
+                        firstRow.sourceKind && firstRow.sourceId
+                          ? itemLookup.get(`${firstRow.sourceKind}:${firstRow.sourceId}`)
+                          : undefined;
+                      const isRedDefaultAutoIcon =
+                        entry.isAllAutomation &&
+                        (assignedItem?.kind === 'category'
+                          ? isDefaultAutomationTag(
+                              assignedItem.category?.name ?? assignedItem.name,
+                              assignedItem.category?.iconId,
+                              'category'
+                            )
+                          : !assignedItem &&
+                            isDefaultAutomationTag(
+                              firstRow.description,
+                              undefined,
+                              firstRow.sourceKind
+                            ));
+                      const displayTagName = assignedItem?.name ?? entry.tagName;
+                      const allGroupSelected =
+                        entry.selectableIds.length > 0 &&
+                        entry.selectableIds.every((id) => selectedIds.has(id));
+                      const someGroupSelected =
+                        !allGroupSelected &&
+                        entry.selectableIds.some((id) => selectedIds.has(id));
+                      const isPartingBelow = partingBelowKeys.has(entry.key);
+
+                      return (
+                        <React.Fragment key={entry.key}>
+                          <button
+                            type="button"
+                            data-tx-group-key={entry.key}
+                            data-tx-date={entry.date}
+                            aria-expanded={isExpanded}
+                            aria-label={
+                              isExpanded
+                                ? `Minimize ${entry.children.length} ${displayTagName} entries on ${formatHumanDate(entry.date)}`
+                                : `View ${entry.children.length} ${displayTagName} entries on ${formatHumanDate(entry.date)}`
+                            }
+                            onClick={() => handleGroupRowClick(entry)}
+                            className={`w-full text-left px-3.5 ${
+                              isPastDate ? 'py-2' : 'py-2.5'
+                            } min-h-[52px] transition-all duration-200 ease-out cursor-pointer ${
+                              isSelectionMode ? 'select-none' : ''
+                            } ${
+                              isPastDate && !allGroupSelected && !isExpanded
+                                ? 'opacity-[0.86] active:opacity-100'
+                                : ''
+                            } ${
+                              allGroupSelected
+                                ? 'bg-[#E0F4FF]/75 ring-1 ring-inset ring-[#31b5ff]/60'
+                                : someGroupSelected
+                                  ? 'bg-[#E0F4FF]/45'
+                                  : isExpanded
+                                    ? 'bg-[#EAF7FF]/85'
+                                    : entry.allHearted
+                                      ? 'bg-[#FAF7C2]'
+                                      : entry.hasLoanOutflow
+                                        ? 'bg-[#fae6ff]'
+                                        : 'hover:bg-[#E0F4FF]/35'
+                            } ${isPartingBelow ? 'cashflow-copy-part-below' : ''}`}
+                          >
+                            <div className="flex items-center justify-between gap-2.5">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                {isSelectionMode &&
+                                  (entry.selectableIds.length === 0 ? (
+                                    <Repeat
+                                      className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
+                                    />
+                                  ) : (
+                                    <CheckCircle2
+                                      className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 transition-colors ${
+                                        allGroupSelected
+                                          ? 'text-[#0284C7]'
+                                          : someGroupSelected
+                                            ? 'text-[#38BDF8]'
+                                            : 'text-slate-300'
+                                      }`}
+                                    />
+                                  ))}
+                                <span
+                                  className={`inline-flex items-center justify-center ${
+                                    isPastDate
+                                      ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-500'
+                                      : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-600'
+                                  } -ml-1 font-mono tabular-nums shrink-0`}
+                                >
+                                  {formatDayOfMonth(entry.date)}
+                                </span>
+                                {entry.hasMultipleTags ? (
+                                  (() => {
+                                    const distinctItems = getDistinctGroupTagItems(entry);
+                                    if (distinctItems.length === 0) {
+                                      return <Layers className="w-4 h-4 text-slate-400 shrink-0" />;
+                                    }
+                                    return (
+                                      <span className="inline-flex items-center -space-x-1 shrink-0">
+                                        {distinctItems.map((item) => (
+                                          <span
+                                            key={item.key}
+                                            className="inline-flex ring-1 ring-white rounded-[5px]"
+                                          >
+                                            {renderAssignedLogoBadge(item, true, isPastDate, false)}
+                                          </span>
+                                        ))}
+                                      </span>
+                                    );
+                                  })()
+                                ) : assignedItem ? (
+                                  <span className="shrink-0">
+                                    {renderAssignedLogoBadge(
+                                      assignedItem,
+                                      true,
+                                      isPastDate,
+                                      false,
+                                      isRedDefaultAutoIcon ? '#ff0000' : undefined
+                                    )}
+                                  </span>
+                                ) : isRedDefaultAutoIcon ? (
+                                  <span className="shrink-0">
+                                    {renderDefaultAutomationFallbackLogo(
+                                      entry.tagName,
+                                      isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5',
+                                      isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                    )}
+                                  </span>
+                                ) : null}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className={`${
+                                        isPastDate
+                                          ? 'text-[11px] font-semibold text-slate-600'
+                                          : 'text-xs font-semibold text-gray-700'
+                                      } truncate leading-tight`}
+                                    >
+                                      {entry.hasMultipleTags ? 'Day summary' : displayTagName}
+                                    </span>
+                                    <span className="text-slate-300 shrink-0" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-[#0284C7] whitespace-nowrap shrink-0">
+                                      {entry.children.length} entries
+                                    </span>
+                                    {entry.anyHearted && (
+                                      <Heart className="w-2.5 h-2.5 shrink-0 fill-rose-500 text-rose-500" />
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                    <span
+                                      className={`${
+                                        isPastDate ? 'text-[10px]' : 'text-[11px]'
+                                      } font-mono tabular-nums font-bold leading-tight shrink-0 ${
+                                        entry.hasMixedTypes && entry.sumAmount === 0
+                                          ? 'text-slate-500'
+                                          : entry.allCardCreditCharge
+                                            ? 'text-slate-400'
+                                            : entry.type === 'inflow'
+                                              ? 'text-[#31b5ff]'
+                                              : 'text-[#ff0000]'
+                                      }`}
+                                    >
+                                      {entry.hasMixedTypes && entry.sumAmount === 0
+                                        ? formatPeso(0)
+                                        : `${entry.type === 'inflow' ? '+' : '-'}${formatPeso(entry.sumAmount)}`}
+                                    </span>
+                                    {entry.descriptionPreview && (
+                                      <span className="text-[10.5px] font-medium text-slate-500 truncate">
+                                        · {entry.descriptionPreview}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`${
+                                    isPastDate ? 'text-[11px]' : 'text-xs'
+                                  } font-mono tabular-nums font-bold ${
+                                    entry.isNegativeBalance
+                                      ? 'text-[#ff0000]'
+                                      : isPastDate
+                                        ? 'text-slate-500'
+                                        : 'text-gray-600'
+                                  }`}
+                                >
+                                  {formatPeso(entry.endingBalance)}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-[#0284C7] shrink-0" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-[#0284C7] shrink-0" />
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                          {isExpanded &&
+                            entry.children.map((childRow) =>
+                              renderMobileTxRow(childRow, `tx-${childRow.id}`, true)
                             )}
-                        </AnimatePresence>
-                      </div>
-                    );
+                        </React.Fragment>
+                      );
+                    }
+
+                    return renderMobileTxRow(entry.row, entry.key, false);
                   })}
                 </div>
               );
@@ -3424,8 +3982,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                   )}
                 </div>
 
-                <div className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                  {renderPaymentMethodBadge(draggedRow, false, isDraggedHidden)}
+                <div className="inline-flex items-center whitespace-nowrap shrink-0">
                   <span
                     className={`font-mono tabular-nums text-xs sm:text-[13px] font-bold ${
                       isDraggedHidden

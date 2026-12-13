@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import {
   AutomationRule,
   BusinessLoanRecord,
+  CalendarEvent,
   ComputedTransactionRow,
   FinanceBankTransaction,
   LedgerState,
@@ -46,6 +47,7 @@ import {
 import { deleteSalaryRule, syncSalaryTransactions } from './utils/salarySync';
 import { deleteAutomationRule, syncAutomationTransactions } from './utils/automationSync';
 import { syncBusinessLoans } from './utils/businessLoanSync';
+import { syncCalendarTransactions } from './utils/calendarSync';
 import { autoAssignLedgerTransactions } from './utils/autoAssign';
 import {
   isCardCashflowSyncActive,
@@ -67,6 +69,7 @@ import { HomeDashboard } from './components/HomeDashboard';
 import { FinanceWorkspace } from './components/FinanceWorkspace';
 import { BusinessWorkspace } from './components/BusinessWorkspace';
 import { MeWorkspace } from './components/MeWorkspace';
+import { CalendarWorkspace } from './components/CalendarWorkspace';
 import { MonthNavigator } from './components/MonthNavigator';
 import { KpiStrip } from './components/KpiStrip';
 import { TrajectoryChart } from './components/TrajectoryChart';
@@ -94,7 +97,12 @@ function loadAndHydrateOfflineLedger(): LedgerState {
       ? syncBusinessLoans(synced, currentToday)
       : synced;
   const cardSynced = syncCardCashflowReflections(businessSynced, currentToday);
-  const assigned = autoAssignLedgerTransactions(cardSynced);
+  const calendarSynced =
+    (cardSynced.calendarEvents?.length ?? 0) > 0 ||
+    cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
+      ? syncCalendarTransactions(cardSynced, currentToday)
+      : cardSynced;
+  const assigned = autoAssignLedgerTransactions(calendarSynced);
   if (JSON.stringify(initial) !== JSON.stringify(assigned)) {
     saveLedgerState(assigned, OFFLINE_WORKSPACE_ID);
   }
@@ -111,9 +119,11 @@ function UserLedgerWorkspace() {
   const [viewedMonth, setViewedMonth] = useState<string | null>(() => getTodayDateKey().slice(0, 7));
   const [isAllTime, setIsAllTime] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [calendarPageOpen, setCalendarPageOpen] = useState(false);
 
   // Modals & selection state
   const [txModalOpen, setTxModalOpen] = useState(false);
+  const [txModalInitialDate, setTxModalInitialDate] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [loanEditState, setLoanEditState] = useState<{
     isOpen: boolean;
@@ -192,6 +202,7 @@ function UserLedgerWorkspace() {
     setTodayKey(liveToday);
     setViewedMonth(liveToday.slice(0, 7));
     setIsAllTime(false);
+    setCalendarPageOpen(false);
     setActiveTab('ledger');
     setCashflowNavTick((n) => n + 1);
     scrollContainerRef.current?.scrollTo({ top: 0 });
@@ -260,7 +271,12 @@ function UserLedgerWorkspace() {
         ? syncBusinessLoans(synced, currentToday)
         : synced;
     const cardSynced = syncCardCashflowReflections(businessSynced, currentToday);
-    const assigned = autoAssignLedgerTransactions(cardSynced);
+    const calendarSynced =
+      (cardSynced.calendarEvents?.length ?? 0) > 0 ||
+      cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
+        ? syncCalendarTransactions(cardSynced, currentToday)
+        : cardSynced;
+    const assigned = autoAssignLedgerTransactions(calendarSynced);
     commitStateChange(assigned);
     setViewedMonth(currentToday.slice(0, 7));
     setSelectedIds(new Set());
@@ -275,6 +291,7 @@ function UserLedgerWorkspace() {
     setViewedMonth(null);
     setIsAllTime(false);
     setSelectedIds(new Set());
+    setCalendarPageOpen(false);
     setActiveTab('home');
   };
 
@@ -1553,6 +1570,56 @@ function UserLedgerWorkspace() {
         currentTodayKey
       )
     );
+  };
+
+  const handleToggleCalendarEnabled = (enabled: boolean) => {
+    const currentTodayKey = getTodayDateKey();
+    commitStateChange((prev) =>
+      syncCalendarTransactions(
+        {
+          ...prev,
+          calendarEnabled: enabled,
+        },
+        currentTodayKey
+      )
+    );
+  };
+
+  const handleSaveCalendarEvent = (event: CalendarEvent) => {
+    const currentTodayKey = getTodayDateKey();
+    commitStateChange((prev) => {
+      const currentEvents = prev.calendarEvents ?? [];
+      const exists = currentEvents.some((item) => item.id === event.id);
+      const nextEvents = exists
+        ? currentEvents.map((item) => (item.id === event.id ? event : item))
+        : [event, ...currentEvents];
+      return syncCalendarTransactions(
+        {
+          ...prev,
+          calendarEvents: nextEvents,
+        },
+        currentTodayKey
+      );
+    });
+  };
+
+  const handleDeleteCalendarEvent = (eventId: string) => {
+    const currentTodayKey = getTodayDateKey();
+    commitStateChange((prev) =>
+      syncCalendarTransactions(
+        {
+          ...prev,
+          calendarEvents: (prev.calendarEvents ?? []).filter((item) => item.id !== eventId),
+        },
+        currentTodayKey
+      )
+    );
+  };
+
+  const handleAddTransactionForDate = (dateKey: string) => {
+    setEditingTx(null);
+    setTxModalInitialDate(dateKey);
+    setTxModalOpen(true);
   };
 
   const handlePayCreditCard = (payload: {
@@ -2881,6 +2948,7 @@ function UserLedgerWorkspace() {
     if (!isAllTime) {
       setViewedMonth(row.monthKey);
     }
+    setCalendarPageOpen(false);
     setActiveTab('ledger');
     setHighlightedTxId(row.id);
     scrollContainerRef.current?.scrollTo({ top: 0 });
@@ -2900,6 +2968,23 @@ function UserLedgerWorkspace() {
     setTimeout(() => {
       setHighlightedTxId((cur) => (cur === row.id ? null : cur));
     }, 2600);
+  };
+
+  const handleJumpToTransactionById = (txId: string) => {
+    const found = (computed.allTime?.rows ?? []).find((r) => r.id === txId);
+    if (found) {
+      handleJumpToRow(found);
+      return;
+    }
+    const rawTx = state.transactions.find((t) => t.id === txId);
+    if (rawTx) {
+      setViewedMonth(rawTx.date.slice(0, 7));
+      setIsAllTime(false);
+      setCalendarPageOpen(false);
+      setActiveTab('ledger');
+      setHighlightedTxId(rawTx.id);
+      scrollContainerRef.current?.scrollTo({ top: 0 });
+    }
   };
 
   return (
@@ -3089,7 +3174,7 @@ function UserLedgerWorkspace() {
             />
           )}
 
-          {activeTab === 'me' && (
+          {activeTab === 'me' && !calendarPageOpen && (
             <MeWorkspace
               state={state}
               isAdmin={isAdmin}
@@ -3098,6 +3183,10 @@ function UserLedgerWorkspace() {
                 setCardsModalOpen(true);
               }}
               onOpenAutomationModal={() => handleOpenAutomationForRule(null)}
+              onOpenCalendar={() => {
+                setCalendarPageOpen(true);
+                scrollContainerRef.current?.scrollTo({ top: 0 });
+              }}
               onUpdateProfile={handleUpdateProfile}
               onSaveSalary={handleSaveSalary}
               onDeleteSalary={handleDeleteSalary}
@@ -3112,6 +3201,24 @@ function UserLedgerWorkspace() {
               onNavigateToLedger={navigateToCashflow}
             />
           )}
+
+          {activeTab === 'me' && calendarPageOpen && (
+            <CalendarWorkspace
+              state={state}
+              todayKey={todayKey}
+              hiddenIds={hiddenIds}
+              onBack={() => {
+                setCalendarPageOpen(false);
+                scrollContainerRef.current?.scrollTo({ top: 0 });
+              }}
+              onToggleCalendarEnabled={handleToggleCalendarEnabled}
+              onSaveCalendarEvent={handleSaveCalendarEvent}
+              onDeleteCalendarEvent={handleDeleteCalendarEvent}
+              onAddTransactionForDate={handleAddTransactionForDate}
+              onEditTransaction={handleRequestEditTransaction}
+              onJumpToTransaction={handleJumpToTransactionById}
+            />
+          )}
         </main>
       </div>
 
@@ -3122,6 +3229,7 @@ function UserLedgerWorkspace() {
           title="New Entry"
           onClick={() => {
             setEditingTx(null);
+            setTxModalInitialDate(null);
             setTxModalOpen(true);
           }}
           className="fixed right-4 sm:right-6 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 w-14 h-14 rounded-full lg-btn-primary ring-2 ring-white/90 flex items-center justify-center cursor-pointer"
@@ -3137,6 +3245,7 @@ function UserLedgerWorkspace() {
           if (!isAdmin && (tab === 'finance' || tab === 'business')) {
             return;
           }
+          setCalendarPageOpen(false);
           if (tab === 'ledger') {
             navigateToCashflow();
             return;
@@ -3151,6 +3260,7 @@ function UserLedgerWorkspace() {
         isOpen={txModalOpen}
         editingTx={editingTx}
         defaultMonthKey={activeViewedMonth}
+        initialDate={txModalInitialDate}
         isAdmin={isAdmin}
         apps={state.apps ?? []}
         categories={state.categories ?? []}
@@ -3164,6 +3274,7 @@ function UserLedgerWorkspace() {
         defaultSavingsAppId={state.defaultSavingsAppId}
         onClose={() => {
           setTxModalOpen(false);
+          setTxModalInitialDate(null);
           setEditingTx(null);
         }}
         onSave={handleSaveTransaction}

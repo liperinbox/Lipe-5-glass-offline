@@ -3,6 +3,7 @@ import {
   AutomationRule,
   BusinessLoanFundingKind,
   BusinessLoanRecord,
+  CalendarEvent,
   FinanceBankTransaction,
   FinanceBankTransactionType,
   LedgerState,
@@ -101,6 +102,8 @@ export const EMPTY_LEDGER_STATE: LedgerState = {
   cardsCashflowSyncEnabled: true,
   businessLoanEnabled: true,
   businessLoans: [],
+  calendarEnabled: true,
+  calendarEvents: [],
 };
 
 function findLegacyCachedLedgerState(): LedgerState | null {
@@ -289,6 +292,10 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       rec.businessLoanRole === 'borrower_inflow' || rec.businessLoanRole === 'card_outflow'
         ? rec.businessLoanRole
         : undefined;
+    const calendarEventId =
+      typeof rec.calendarEventId === 'string' && VALID_ID_REGEX.test(rec.calendarEventId.trim())
+        ? rec.calendarEventId.trim()
+        : undefined;
 
     const descriptionTags = sanitizeDescriptionTags(rec.descriptionTags);
 
@@ -326,6 +333,7 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       ...(linkedFinanceTxId ? { linkedFinanceTxId } : {}),
       ...(businessLoanId ? { businessLoanId } : {}),
       ...(businessLoanRole ? { businessLoanRole } : {}),
+      ...(calendarEventId ? { calendarEventId } : {}),
     });
   });
 
@@ -920,9 +928,70 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     });
   }
 
+  const calendarEvents: CalendarEvent[] = [];
+  if (Array.isArray(obj.calendarEvents)) {
+    obj.calendarEvents.forEach((ev, idx) => {
+      if (!ev || typeof ev !== 'object') return;
+      const rec = ev as Record<string, unknown>;
+      const date = typeof rec.date === 'string' ? rec.date.trim() : '';
+      if (!isValidDateKey(date)) return;
+      const title =
+        typeof rec.title === 'string' && rec.title.trim()
+          ? rec.title.trim().slice(0, 140)
+          : '';
+      if (!title) return;
+
+      const rawTime = typeof rec.time === 'string' ? rec.time.trim() : '';
+      const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : undefined;
+      const notes =
+        typeof rec.notes === 'string' && rec.notes.trim()
+          ? rec.notes.trim().slice(0, 400)
+          : undefined;
+      const reflectInCashflow = rec.reflectInCashflow === true;
+      const rawAmount = Number(rec.amount);
+      const amount =
+        reflectInCashflow && Number.isFinite(rawAmount) && rawAmount > 0
+          ? Math.round(rawAmount * 100) / 100
+          : undefined;
+      const txType: TransactionType | undefined =
+        reflectInCashflow && amount !== undefined ? normalizeType(rec.txType) : undefined;
+      const rawSourceKind = rec.sourceKind;
+      const sourceKind: TransactionSourceKind | undefined =
+        rawSourceKind === 'app' || rawSourceKind === 'category' || rawSourceKind === 'friend'
+          ? rawSourceKind
+          : undefined;
+      const sourceId =
+        sourceKind && typeof rec.sourceId === 'string' && VALID_ID_REGEX.test(rec.sourceId.trim())
+          ? rec.sourceId.trim()
+          : undefined;
+
+      calendarEvents.push({
+        id: ensureValidId(rec.id),
+        date,
+        title,
+        ...(time ? { time } : {}),
+        ...(notes ? { notes } : {}),
+        ...(reflectInCashflow && amount !== undefined
+          ? { reflectInCashflow: true, txType, amount }
+          : {}),
+        ...(sourceKind && sourceId ? { sourceKind, sourceId } : {}),
+        createdAt:
+          typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
+            ? rec.createdAt
+            : Date.now() + idx,
+        ...(typeof rec.updatedAt === 'number' &&
+        Number.isFinite(rec.updatedAt) &&
+        rec.updatedAt >= 0
+          ? { updatedAt: rec.updatedAt }
+          : {}),
+      });
+    });
+  }
+
   const automationsEnabled = obj.automationsEnabled !== false;
   const cardsCashflowSyncEnabled = obj.cardsCashflowSyncEnabled !== false;
   const businessLoanEnabled = obj.businessLoanEnabled !== false;
+  const calendarEnabled = obj.calendarEnabled !== false;
 
   const defaultSavingsAppId =
     typeof obj.defaultSavingsAppId === 'string' &&
@@ -957,6 +1026,8 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     cardsCashflowSyncEnabled,
     businessLoanEnabled,
     businessLoans,
+    calendarEnabled,
+    calendarEvents,
   };
 }
 
@@ -985,6 +1056,8 @@ export function exportLedgerJson(state: LedgerState): string {
     cardsCashflowSyncEnabled: state.cardsCashflowSyncEnabled !== false,
     businessLoanEnabled: state.businessLoanEnabled !== false,
     businessLoans: state.businessLoans ?? [],
+    calendarEnabled: state.calendarEnabled !== false,
+    calendarEvents: state.calendarEvents ?? [],
     transactions: state.transactions,
   };
   return JSON.stringify(payload, null, 2);

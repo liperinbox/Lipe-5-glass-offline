@@ -75,6 +75,7 @@ interface TransactionModalProps {
   isOpen: boolean;
   editingTx: Transaction | null;
   defaultMonthKey: string;
+  initialDate?: string | null;
   isAdmin?: boolean;
   apps: UserApp[];
   categories: UserCategory[];
@@ -124,6 +125,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
   editingTx,
   defaultMonthKey,
+  initialDate = null,
   isAdmin = false,
   apps,
   categories,
@@ -253,10 +255,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
       setLastAutoDesc(null);
     } else {
-      const { year: defYear, month: defMonth } = parseMonthKey(realtimeToday.slice(0, 7));
+      const resolvedInitialDate =
+        initialDate && isValidDateKey(initialDate) ? initialDate : realtimeToday;
+      const { year: defYear, month: defMonth } = parseMonthKey(resolvedInitialDate.slice(0, 7));
       setEntryMode('single');
-      setDate(realtimeToday);
-      setDates([realtimeToday]);
+      setDate(resolvedInitialDate);
+      setDates([resolvedInitialDate]);
       setType('outflow');
       setAmountStr('');
       setDescription('');
@@ -268,10 +272,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? defaultSavingsAppId
           : apps.find((a) => a.kind === 'savings')?.id) ?? '';
       setLoanDepositBankId(preferredBankId);
-      setLoanInflowDate(realtimeToday);
+      setLoanInflowDate(resolvedInitialDate);
       setLoanDueDates([
         {
-          date: cloneDateToOffsetMonth(realtimeToday, 1),
+          date: cloneDateToOffsetMonth(resolvedInitialDate, 1),
           interestPct: '',
         },
       ]);
@@ -296,7 +300,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setError(null);
     setSaveNotification(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, editingTxId]);
+  }, [isOpen, editingTxId, initialDate]);
 
   useEffect(() => {
     return () => {
@@ -1248,36 +1252,50 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                 </div>
 
-                <div className="w-[146px] sm:w-[170px] shrink-0">
-                  <label
-                    htmlFor={isLoan ? 'tx-loan-inflow-date' : editingTx ? 'tx-date' : 'tx-date-0'}
-                    className="block text-xs font-semibold text-slate-700 mb-1.5 truncate"
-                  >
-                    {isLoan ? 'Loan Date' : 'Date'}
-                  </label>
-                  <input
-                    id={isLoan ? 'tx-loan-inflow-date' : editingTx ? 'tx-date' : 'tx-date-0'}
-                    type="date"
-                    min="1970-01-01"
-                    max="2999-12-31"
-                    aria-label={isLoan ? 'Loan Date' : 'Date 1'}
-                    value={isLoan ? loanInflowDate : editingTx ? date : dates[0] ?? ''}
-                    onChange={(e) => {
-                      if (isLoan) {
-                        setLoanInflowDate(e.target.value);
-                      } else if (editingTx) {
-                        setDate(e.target.value);
-                      } else {
-                        handleChangeDateAt(0, e.target.value);
-                      }
-                      setError(null);
-                    }}
-                    className="w-full h-11 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
-                  />
+                <div className="flex items-end gap-1.5 shrink-0">
+                  <div className="w-[136px] sm:w-[164px]">
+                    <label
+                      htmlFor={isLoan ? 'tx-loan-inflow-date' : editingTx ? 'tx-date' : 'tx-date-0'}
+                      className="block text-xs font-semibold text-slate-700 mb-1.5 truncate"
+                    >
+                      {isLoan ? 'Loan Date' : 'Date'}
+                    </label>
+                    <input
+                      id={isLoan ? 'tx-loan-inflow-date' : editingTx ? 'tx-date' : 'tx-date-0'}
+                      type="date"
+                      min="1970-01-01"
+                      max="2999-12-31"
+                      aria-label={isLoan ? 'Loan Date' : 'Date 1'}
+                      value={isLoan ? loanInflowDate : editingTx ? date : dates[0] ?? ''}
+                      onChange={(e) => {
+                        if (isLoan) {
+                          setLoanInflowDate(e.target.value);
+                        } else if (editingTx) {
+                          setDate(e.target.value);
+                        } else {
+                          handleChangeDateAt(0, e.target.value);
+                        }
+                        setError(null);
+                      }}
+                      className="w-full h-11 px-2 sm:px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
+                    />
+                  </div>
+
+                  {!isLoan && !editingTx && (
+                    <button
+                      type="button"
+                      onClick={handleAddDate}
+                      aria-label="Add another date"
+                      title="Add another date"
+                      className="w-11 h-11 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 hover:border-[#31b5ff] hover:bg-[#E0F4FF]/50 text-[#0284C7] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Extra dates + "Add more date" (below Amount+Date row) OR Loan Due Dates */}
+              {/* Extra dates (when added via + beside Date) OR Loan Due Dates */}
               {isLoan ? (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1407,7 +1425,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     </div>
                   )}
                 </div>
-              ) : !editingTx ? (
+              ) : !editingTx && dates.length > 1 ? (
                 <div className="space-y-2">
                   {dates.slice(1).map((d, extraIdx) => {
                     const idx = extraIdx + 1;
@@ -1441,202 +1459,195 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </div>
                     );
                   })}
-
-                  <button
-                    type="button"
-                    onClick={handleAddDate}
-                    className="w-full h-10 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 hover:border-[#31b5ff] hover:bg-[#E0F4FF]/40 text-xs font-semibold text-[#0284C7] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Add more date</span>
-                  </button>
                 </div>
               ) : null}
 
-              {/* Payment Method / Card or Loan Source Selector */}
-              <div>
-                <label
-                  htmlFor="tx-payment-method"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
-                >
-                  {isLoan ? (
-                    <CreditCard className="w-3.5 h-3.5 text-[#a855f7] shrink-0" />
-                  ) : (
-                    <Landmark className="w-3.5 h-3.5 text-[#31b5ff] shrink-0" />
-                  )}
-                  <span>
-                    {isLoan ? 'Credit Card / Loan App' : 'Payment Method (Bank / Card)'}
-                  </span>
-                </label>
-                <select
-                  id="tx-payment-method"
-                  value={paymentMethodValue}
-                  onChange={(e) => {
-                    setPaymentMethodValue(e.target.value);
-                    setError(null);
-                  }}
-                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
-                >
-                  <option value="">Not set (Default blue bank icon)</option>
-                  {isLoan ? (
-                    <>
-                      {isAdmin && creditCards.length > 0 && (
-                        <optgroup label="Credit Cards">
-                          {creditCards.map((card) => (
-                            <option key={card.id} value={`card:${card.id}`}>
-                              {cardDisplayMap.get(card.id) ?? card.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {debtApps.length > 0 && (
-                        <optgroup label="Loan / Debt Apps">
-                          {debtApps.map((app) => (
-                            <option key={app.id} value={`app:${app.id}`}>
-                              {debtAppDisplayMap.get(app.id) ?? app.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {savingsApps.length > 0 && (
-                        <optgroup label="Bank / Wallet Accounts">
-                          {savingsApps.map((app) => (
-                            <option key={app.id} value={`app:${app.id}`}>
-                              {app.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {isAdmin && cards.length > 0 && (
-                        <optgroup label="Credit & Debit Cards">
-                          {cards.map((card) => (
-                            <option key={card.id} value={`card:${card.id}`}>
-                              {cardDisplayMap.get(card.id) ?? card.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {savingsApps.length > 0 && (
-                        <optgroup label="Bank / Wallet Accounts">
-                          {savingsApps.map((app) => (
-                            <option key={app.id} value={`app:${app.id}`}>
-                              {app.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {debtApps.length > 0 && (
-                        <optgroup label="Loan / Debt Apps">
-                          {debtApps.map((app) => (
-                            <option key={app.id} value={`app:${app.id}`}>
-                              {debtAppDisplayMap.get(app.id) ?? app.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  )}
-                </select>
-                {isLoan && loanMode === 'cash' && savingsApps.length > 0 && (
-                  <div className="mt-3">
-                    <label
-                      htmlFor="tx-loan-deposit-bank"
-                      className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
-                    >
-                      <Landmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                      <span>Store Cash in Bank / Savings</span>
-                    </label>
-                    <select
-                      id="tx-loan-deposit-bank"
-                      value={loanDepositBankId}
-                      onChange={(e) => {
-                        setLoanDepositBankId(e.target.value);
-                        setError(null);
-                      }}
-                      className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
-                    >
-                      <option value="">Main Cashflow Only (No specific bank)</option>
-                      {savingsApps.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.name}
-                          {app.id === defaultSavingsAppId ? ' (Default)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {activeCreditAvailability && (() => {
-                  const deductsCredit = isLoan || type === 'outflow';
-                  const projectedAfter =
-                    deductsCredit && parsedDraftAmount > 0
-                      ? roundCurrency(activeCreditAvailability.availableCredit - parsedDraftAmount)
-                      : null;
-                  const isOverLimit = projectedAfter !== null && projectedAfter < 0;
-                  return (
-                    <div className="mt-2 rounded-xl border border-sky-100 bg-[#F0F9FF]/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-2 min-w-0">
-                        {activeCreditAvailability.kind === 'card' ? (
-                          <MiniCardArtwork
-                            presetId={activeCreditAvailability.card.presetId}
-                            className="w-6 h-4 shrink-0"
-                          />
-                        ) : (
-                          <UserAppLogo
-                            app={activeCreditAvailability.app}
-                            sizeClass="w-5 h-5 rounded-md shrink-0"
-                            textClass="text-[8px] font-bold"
-                          />
+              {/* Payment Method / Card or Loan Source Selector (hidden when adding a new non-loan entry) */}
+              {(Boolean(editingTx) || isLoan) && (
+                <div>
+                  <label
+                    htmlFor="tx-payment-method"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    {isLoan ? (
+                      <CreditCard className="w-3.5 h-3.5 text-[#a855f7] shrink-0" />
+                    ) : (
+                      <Landmark className="w-3.5 h-3.5 text-[#31b5ff] shrink-0" />
+                    )}
+                    <span>
+                      {isLoan ? 'Credit Card / Loan App' : 'Payment Method (Bank / Card)'}
+                    </span>
+                  </label>
+                  <select
+                    id="tx-payment-method"
+                    value={paymentMethodValue}
+                    onChange={(e) => {
+                      setPaymentMethodValue(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
+                  >
+                    <option value="">Not set (Default blue bank icon)</option>
+                    {isLoan ? (
+                      <>
+                        {isAdmin && creditCards.length > 0 && (
+                          <optgroup label="Credit Cards">
+                            {creditCards.map((card) => (
+                              <option key={card.id} value={`card:${card.id}`}>
+                                {cardDisplayMap.get(card.id) ?? card.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         )}
-                        <span className="text-xs font-semibold text-slate-700 truncate">
-                          {activeCreditAvailability.name}
-                        </span>
-                      </div>
-                      <div className="inline-flex flex-wrap items-center gap-1.5 text-xs font-mono tabular-nums">
-                        <span className="text-[11px] font-sans font-medium text-slate-500">
-                          Available Credit:
-                        </span>
-                        <span className="font-bold text-[#0284C7]">
-                          {formatPeso(activeCreditAvailability.availableCredit)}
-                        </span>
-                        {activeCreditAvailability.creditLimit > 0 && (
-                          <span className="text-[11px] text-slate-400">
-                            / {formatPeso(activeCreditAvailability.creditLimit)}
-                          </span>
+                        {debtApps.length > 0 && (
+                          <optgroup label="Loan / Debt Apps">
+                            {debtApps.map((app) => (
+                              <option key={app.id} value={`app:${app.id}`}>
+                                {debtAppDisplayMap.get(app.id) ?? app.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         )}
-                        {projectedAfter !== null && (
-                          <span
-                            className={`text-[11px] font-semibold ${
-                              isOverLimit ? 'text-[#ff0000]' : 'text-emerald-600'
-                            }`}
-                          >
-                            ({isOverLimit
-                              ? `Over by ${formatPeso(Math.abs(projectedAfter))}`
-                              : `After ${formatPeso(projectedAfter)}`})
-                          </span>
+                        {savingsApps.length > 0 && (
+                          <optgroup label="Bank / Wallet Accounts">
+                            {savingsApps.map((app) => (
+                              <option key={app.id} value={`app:${app.id}`}>
+                                {app.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         )}
-                      </div>
+                      </>
+                    ) : (
+                      <>
+                        {isAdmin && cards.length > 0 && (
+                          <optgroup label="Credit & Debit Cards">
+                            {cards.map((card) => (
+                              <option key={card.id} value={`card:${card.id}`}>
+                                {cardDisplayMap.get(card.id) ?? card.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {savingsApps.length > 0 && (
+                          <optgroup label="Bank / Wallet Accounts">
+                            {savingsApps.map((app) => (
+                              <option key={app.id} value={`app:${app.id}`}>
+                                {app.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {debtApps.length > 0 && (
+                          <optgroup label="Loan / Debt Apps">
+                            {debtApps.map((app) => (
+                              <option key={app.id} value={`app:${app.id}`}>
+                                {debtAppDisplayMap.get(app.id) ?? app.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </>
+                    )}
+                  </select>
+                  {isLoan && loanMode === 'cash' && savingsApps.length > 0 && (
+                    <div className="mt-3">
+                      <label
+                        htmlFor="tx-loan-deposit-bank"
+                        className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        <Landmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                        <span>Store Cash in Bank / Savings</span>
+                      </label>
+                      <select
+                        id="tx-loan-deposit-bank"
+                        value={loanDepositBankId}
+                        onChange={(e) => {
+                          setLoanDepositBankId(e.target.value);
+                          setError(null);
+                        }}
+                        className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
+                      >
+                        <option value="">Main Cashflow Only (No specific bank)</option>
+                        {savingsApps.map((app) => (
+                          <option key={app.id} value={app.id}>
+                            {app.name}
+                            {app.id === defaultSavingsAppId ? ' (Default)' : ''}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  );
-                })()}
-                {!isLoan && selectedCard && (
-                  <p className="mt-1.5 text-[11px] text-slate-500">
-                    {selectedCard.kind === 'credit'
-                      ? (() => {
-                          const refDate = editingTx ? date : dates[0] ?? '';
-                          const computedDue = isValidDateKey(refDate)
-                            ? computeCreditCardChargeDueDate(selectedCard, refDate)
-                            : null;
-                          return type === 'outflow' && !editingTx && computedDue
-                            ? `Credit card charge — only the due-date outflow (${formatShortDueDate(computedDue)}) will appear in Cashflow; happening date is excluded.`
-                            : 'Credit card charge — reduces Available Credit and schedules due-date outflow on the card’s assigned due date.';
-                        })()
-                      : 'Debit card charge — deducts Cash/Bank and linked account balance in real time.'}
-                  </p>
-                )}
-              </div>
+                  )}
+                  {activeCreditAvailability && (() => {
+                    const deductsCredit = isLoan || type === 'outflow';
+                    const projectedAfter =
+                      deductsCredit && parsedDraftAmount > 0
+                        ? roundCurrency(activeCreditAvailability.availableCredit - parsedDraftAmount)
+                        : null;
+                    const isOverLimit = projectedAfter !== null && projectedAfter < 0;
+                    return (
+                      <div className="mt-2 rounded-xl border border-sky-100 bg-[#F0F9FF]/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-2 min-w-0">
+                          {activeCreditAvailability.kind === 'card' ? (
+                            <MiniCardArtwork
+                              presetId={activeCreditAvailability.card.presetId}
+                              className="w-6 h-4 shrink-0"
+                            />
+                          ) : (
+                            <UserAppLogo
+                              app={activeCreditAvailability.app}
+                              sizeClass="w-5 h-5 rounded-md shrink-0"
+                              textClass="text-[8px] font-bold"
+                            />
+                          )}
+                          <span className="text-xs font-semibold text-slate-700 truncate">
+                            {activeCreditAvailability.name}
+                          </span>
+                        </div>
+                        <div className="inline-flex flex-wrap items-center gap-1.5 text-xs font-mono tabular-nums">
+                          <span className="text-[11px] font-sans font-medium text-slate-500">
+                            Available Credit:
+                          </span>
+                          <span className="font-bold text-[#0284C7]">
+                            {formatPeso(activeCreditAvailability.availableCredit)}
+                          </span>
+                          {activeCreditAvailability.creditLimit > 0 && (
+                            <span className="text-[11px] text-slate-400">
+                              / {formatPeso(activeCreditAvailability.creditLimit)}
+                            </span>
+                          )}
+                          {projectedAfter !== null && (
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                isOverLimit ? 'text-[#ff0000]' : 'text-emerald-600'
+                              }`}
+                            >
+                              ({isOverLimit
+                                ? `Over by ${formatPeso(Math.abs(projectedAfter))}`
+                                : `After ${formatPeso(projectedAfter)}`})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  {!isLoan && selectedCard && (
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      {selectedCard.kind === 'credit'
+                        ? (() => {
+                            const refDate = editingTx ? date : dates[0] ?? '';
+                            const computedDue = isValidDateKey(refDate)
+                              ? computeCreditCardChargeDueDate(selectedCard, refDate)
+                              : null;
+                            return type === 'outflow' && !editingTx && computedDue
+                              ? `Credit card charge — only the due-date outflow (${formatShortDueDate(computedDue)}) will appear in Cashflow; happening date is excluded.`
+                              : 'Credit card charge — reduces Available Credit and schedules due-date outflow on the card’s assigned due date.';
+                          })()
+                        : 'Debit card charge — deducts Cash/Bank and linked account balance in real time.'}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Description */}
               <div>

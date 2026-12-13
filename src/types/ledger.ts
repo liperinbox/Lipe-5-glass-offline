@@ -65,6 +65,8 @@ export interface Transaction {
   businessLoanId?: string;
   /** Distinguishes borrower repayment inflow vs credit card/app repayment outflow for a Business Loan */
   businessLoanRole?: 'borrower_inflow' | 'card_outflow';
+  /** Optional CalendarEvent ID linking a synced Cashflow entry to a user Calendar event */
+  calendarEventId?: string;
 }
 
 export type CardKind = 'credit' | 'debit';
@@ -257,6 +259,30 @@ export interface BusinessLoanRecord {
   updatedAt?: number;
 }
 
+export interface CalendarEvent {
+  id: string;
+  /** Event date in YYYY-MM-DD format (all valid dates 1970..2999) */
+  date: string;
+  /** Event title / label */
+  title: string;
+  /** Optional 24-hour time string (HH:MM) */
+  time?: string;
+  /** Optional free-text notes */
+  notes?: string;
+  /** When true and amount > 0, reflects as a Transaction in main Cashflow while Calendar is active */
+  reflectInCashflow?: boolean;
+  /** Cashflow transaction direction when reflectInCashflow is true */
+  txType?: TransactionType;
+  /** Positive Cashflow amount when reflectInCashflow is true */
+  amount?: number;
+  /** Optional primary tag kind ('app' | 'category' | 'friend') */
+  sourceKind?: TransactionSourceKind;
+  /** Optional primary tag entity ID matching sourceKind */
+  sourceId?: string;
+  createdAt: number;
+  updatedAt?: number;
+}
+
 export interface LedgerState {
   /** YYYY-MM of the earliest anchor month, or null when uninitialized (zero default data) */
   rootMonth: string | null;
@@ -300,6 +326,10 @@ export interface LedgerState {
   businessLoanEnabled?: boolean;
   /** Saved Loan Business records managed in the Business workspace */
   businessLoans?: BusinessLoanRecord[];
+  /** Master light-switch toggle controlling whether Calendar events & Cashflow reflections are active (defaults true) */
+  calendarEnabled?: boolean;
+  /** User-created Calendar events across all dates */
+  calendarEvents?: CalendarEvent[];
 }
 
 export interface ComputedTransactionRow extends Transaction {
