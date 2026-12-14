@@ -66,7 +66,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     color-scheme: light only;
-    background-color: #ffffff;
+    background-color: #F5F5F4;
     color: #525866;
   }
 
@@ -74,7 +74,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    background-color: #ffffff;
+    background-color: #F5F5F4;
     color: #525866;
     font-weight: 400;
     font-size: 16px;

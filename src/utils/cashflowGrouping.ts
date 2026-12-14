@@ -14,6 +14,14 @@ export type CashflowTimelineItem =
       date: string;
       monthKey: string;
       runningBalance: number;
+    }
+  | {
+      kind: 'start';
+      key: string;
+      date: string;
+      monthKey: string;
+      balance: number;
+      label: string;
     };
 
 export interface ResolvedRowTag {
@@ -50,6 +58,8 @@ export interface CashflowMergedGroupEntry {
   isAllAutomation: boolean;
   selectableIds: string[];
   descriptionPreview: string;
+  highlightedDescription: string;
+  compactDescription: string;
 }
 
 export type GroupedTimelineEntry =
@@ -58,6 +68,28 @@ export type GroupedTimelineEntry =
 
 function roundPeso(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function buildCompactDescriptionList(
+  children: ComputedTransactionRow[]
+): string {
+  const distinct: string[] = [];
+  const seen = new Set<string>();
+
+  for (const child of children) {
+    const desc = child.description.trim();
+    if (!desc) continue;
+    const lower = desc.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    distinct.push(desc);
+  }
+
+  if (distinct.length === 0) return '';
+
+  const shown = distinct.slice(0, 2);
+  const suffix = distinct.length > 2 ? ` +${distinct.length - 2} more` : '';
+  return `${shown.join(', ')}${suffix}`;
 }
 
 function buildDescriptionPreview(
@@ -117,7 +149,7 @@ export function buildGroupedTimelineEntries(
   let segmentStart = 0;
   while (segmentStart < entries.length) {
     const first = entries[segmentStart];
-    if (first.kind === 'today') {
+    if (first.kind === 'today' || first.kind === 'start') {
       result.push(first);
       segmentStart += 1;
       continue;
@@ -262,6 +294,11 @@ export function buildGroupedTimelineEntries(
         groupedRowIds.add(child.id);
       }
 
+      const highlightedChildren = bucket.children.filter((c) => Boolean(c.hearted));
+      const normalChildren = bucket.children.filter((c) => !c.hearted);
+      const highlightedDescription = buildCompactDescriptionList(highlightedChildren);
+      const compactDescription = buildCompactDescriptionList(normalChildren);
+
       groupByAnchorIndex.set(bucket.lastIndex, {
         kind: 'group',
         groupKind: bucket.groupKind,
@@ -293,6 +330,8 @@ export function buildGroupedTimelineEntries(
           resolvedTagName,
           hasMultipleTags
         ),
+        highlightedDescription,
+        compactDescription,
       });
     }
 

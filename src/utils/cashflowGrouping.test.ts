@@ -427,3 +427,94 @@ test('keeps different tags separate on today and future dates while merging all 
   assert.equal(grouped.every((g) => g.kind === 'tx'), true);
 });
 
+test('separates highlighted descriptions from compact descriptions on merged dates', () => {
+  const rows: ComputedTransactionRow[] = [
+    makeRow({
+      id: 'h1',
+      date: '2026-12-01',
+      type: 'outflow',
+      amount: 5000,
+      runningBalance: 5000,
+      sourceKind: 'category',
+      sourceId: 'bills',
+      description: 'Rent Payment',
+      hearted: true,
+    }),
+    makeRow({
+      id: 'n1',
+      date: '2026-12-01',
+      type: 'outflow',
+      amount: 150,
+      runningBalance: 4850,
+      sourceKind: 'category',
+      sourceId: 'food',
+      description: 'Lunch',
+    }),
+    makeRow({
+      id: 'n2',
+      date: '2026-12-01',
+      type: 'outflow',
+      amount: 80,
+      runningBalance: 4770,
+      sourceKind: 'category',
+      sourceId: 'transport',
+      description: 'Jeepney',
+    }),
+  ];
+
+  const grouped = buildGroupedTimelineEntries(
+    rows.map(toTxItem),
+    resolveTestTag,
+    undefined,
+    '2026-12-13'
+  );
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].kind, 'group');
+  if (grouped[0].kind === 'group') {
+    assert.equal(grouped[0].highlightedDescription, 'Rent Payment');
+    assert.equal(grouped[0].compactDescription, 'Lunch, Jeepney');
+  }
+});
+
+test('keeps starting balance row first and unmerged ahead of transactions', () => {
+  const items: CashflowTimelineItem[] = [
+    {
+      kind: 'start',
+      key: 'start-2026-12',
+      date: '2026-12-01',
+      monthKey: '2026-12',
+      balance: 15000,
+      label: 'Initial Balance',
+    },
+    toTxItem(
+      makeRow({
+        id: 's1',
+        date: '2026-12-01',
+        type: 'outflow',
+        amount: 200,
+        runningBalance: 14800,
+        sourceKind: 'category',
+        sourceId: 'food',
+        description: 'Coffee',
+      })
+    ),
+    toTxItem(
+      makeRow({
+        id: 's2',
+        date: '2026-12-01',
+        type: 'outflow',
+        amount: 300,
+        runningBalance: 14500,
+        sourceKind: 'category',
+        sourceId: 'food',
+        description: 'Lunch',
+      })
+    ),
+  ];
+
+  const grouped = buildGroupedTimelineEntries(items, resolveTestTag, undefined, '2026-12-13');
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].kind, 'start');
+  assert.equal(grouped[1].kind, 'group');
+});
+

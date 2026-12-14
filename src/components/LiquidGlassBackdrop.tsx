@@ -11,7 +11,7 @@ interface LiquidGlassBackdropProps {
 }
 
 export const LiquidGlassBackdrop: React.FC<LiquidGlassBackdropProps> = ({
-  variant = 'studio-white',
+  variant = 'dot-grid',
 }) => {
   if (variant === 'dot-grid') {
     return (

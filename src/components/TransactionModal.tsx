@@ -1139,29 +1139,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       Credit
                     </button>
                   </div>
-
-                  <div
-                    className={`rounded-xl border px-3.5 py-2 text-[11.5px] font-medium flex items-center justify-between gap-2 ${
-                      loanMode === 'credit'
-                        ? 'bg-slate-100/90 border-slate-200 text-slate-600'
-                        : 'bg-[#fae6ff] border-[#e6b8f5] text-slate-700'
-                    }`}
-                  >
-                    <span>
-                      {loanMode === 'credit'
-                        ? `Shows happening date in gray (display-only, no math) + ${loanDueDates.length} Due Outflow${loanDueDates.length === 1 ? '' : 's'}.`
-                        : `Adds happening-date loan inflow to Cashflow + ${loanDueDates.length} Due Outflow${loanDueDates.length === 1 ? '' : 's'}.`}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md border font-bold text-[10.5px] shrink-0 ${
-                        loanMode === 'credit'
-                          ? 'bg-slate-200/80 border-slate-300 text-slate-600'
-                          : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
-                      }`}
-                    >
-                      {loanMode === 'credit' ? 'credit' : 'loan'}
-                    </span>
-                  </div>
                 </div>
               )}
 
@@ -1319,8 +1296,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           key={idx}
                           className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
                         >
-                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                            <div className="flex-1 min-w-[140px]">
+                          <div className="flex items-end gap-1.5 sm:gap-2">
+                            <div className="flex-1 min-w-[120px]">
                               <label
                                 htmlFor={`tx-loan-due-${idx}`}
                                 className="block text-[11px] font-semibold text-slate-500 mb-1"
@@ -1337,11 +1314,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                                 onChange={(e) =>
                                   handleChangeLoanDueDateAt(idx, e.target.value)
                                 }
-                                className="w-full h-10 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
+                                className="w-full h-10 px-2 sm:px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
                               />
                             </div>
 
-                            <div className="w-28 shrink-0">
+                            <div className="w-[76px] sm:w-24 shrink-0">
                               <label
                                 htmlFor={`tx-loan-interest-${idx}`}
                                 className="block text-[11px] font-semibold text-slate-500 mb-1"
@@ -1359,26 +1336,36 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                                   onChange={(e) =>
                                     handleChangeLoanInterestAt(idx, e.target.value)
                                   }
-                                  className="w-full h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                                  className="w-full h-10 pl-2 pr-5 sm:pl-2.5 sm:pr-6 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
                                 />
-                                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 pointer-events-none">
+                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 pointer-events-none">
                                   %
                                 </span>
                               </div>
                             </div>
 
+                            {idx === loanDueDates.length - 1 && (
+                              <button
+                                type="button"
+                                onClick={handleAddLoanDueDate}
+                                aria-label="Add due date"
+                                title="Add due date"
+                                className="w-10 h-10 rounded-lg border border-dashed border-[#c084fc] bg-[#fae6ff]/70 hover:border-[#a855f7] hover:bg-[#fae6ff] text-[#7e22ce] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            )}
+
                             {loanDueDates.length > 1 && (
-                              <div className="self-end">
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveLoanDueDateAt(idx)}
-                                  aria-label={`Remove Due Date ${idx + 1}`}
-                                  title={`Remove Due Date ${idx + 1}`}
-                                  className="w-10 h-10 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#ff0000] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                                >
-                                  <X className="w-4 h-4" />
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveLoanDueDateAt(idx)}
+                                aria-label={`Remove Due Date ${idx + 1}`}
+                                title={`Remove Due Date ${idx + 1}`}
+                                className="w-10 h-10 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#ff0000] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
                             )}
                           </div>
 
@@ -1398,15 +1385,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       );
                     })}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAddLoanDueDate}
-                    className="w-full h-10 rounded-xl border border-dashed border-[#c084fc] bg-[#fae6ff]/70 hover:border-[#a855f7] hover:bg-[#fae6ff] text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Add Due Date</span>
-                  </button>
 
                   {loanCalculation.validTotal > 0 && (
                     <div className="rounded-xl bg-[#fae6ff] border border-[#e6b8f5] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
@@ -1550,34 +1528,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </>
                     )}
                   </select>
-                  {isLoan && loanMode === 'cash' && savingsApps.length > 0 && (
-                    <div className="mt-3">
-                      <label
-                        htmlFor="tx-loan-deposit-bank"
-                        className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
-                      >
-                        <Landmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                        <span>Store Cash in Bank / Savings</span>
-                      </label>
-                      <select
-                        id="tx-loan-deposit-bank"
-                        value={loanDepositBankId}
-                        onChange={(e) => {
-                          setLoanDepositBankId(e.target.value);
-                          setError(null);
-                        }}
-                        className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
-                      >
-                        <option value="">Main Cashflow Only (No specific bank)</option>
-                        {savingsApps.map((app) => (
-                          <option key={app.id} value={app.id}>
-                            {app.name}
-                            {app.id === defaultSavingsAppId ? ' (Default)' : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
                   {activeCreditAvailability && (() => {
                     const deductsCredit = isLoan || type === 'outflow';
                     const projectedAfter =

@@ -5,6 +5,7 @@ import {
   BusinessLoanRecord,
   CalendarEvent,
   ComputedTransactionRow,
+  DeficitBankTransaction,
   FinanceBankTransaction,
   LedgerState,
   LowestBalanceInfo,
@@ -70,8 +71,6 @@ import { FinanceWorkspace } from './components/FinanceWorkspace';
 import { BusinessWorkspace } from './components/BusinessWorkspace';
 import { MeWorkspace } from './components/MeWorkspace';
 import { CalendarWorkspace } from './components/CalendarWorkspace';
-import { MonthNavigator } from './components/MonthNavigator';
-import { KpiStrip } from './components/KpiStrip';
 import { TrajectoryChart } from './components/TrajectoryChart';
 import { LedgerTable } from './components/LedgerTable';
 import { TransactionModal } from './components/TransactionModal';
@@ -242,6 +241,7 @@ function UserLedgerWorkspace() {
         salaries: prev.salaries,
         suppressedSalaryMonths: prev.suppressedSalaryMonths,
         financeTransactions: prev.financeTransactions,
+        deficitBankTransactions: prev.deficitBankTransactions ?? [],
         ...(prev.defaultSavingsAppId ? { defaultSavingsAppId: prev.defaultSavingsAppId } : {}),
         rootMonth: payload.startMonth,
         rootDate: payload.startDate,
@@ -476,16 +476,6 @@ function UserLedgerWorkspace() {
     cards: activeCards,
   });
 
-  const handleSelectMonth = (ym: string) => {
-    setViewedMonth(ym);
-    if ((state.salaries?.length ?? 0) > 0) {
-      const currentTodayKey = getTodayDateKey();
-      commitStateChange((prev) =>
-        autoAssignLedgerTransactions(syncSalaryTransactions(prev, currentTodayKey, ym))
-      );
-    }
-  };
-
   const handleUpdateStartingBalance = (monthKey: string, value: number, date?: string) => {
     const resolvedDate = date && isValidDateKey(date) ? date : `${monthKey}-01`;
     const targetMonth = resolvedDate.slice(0, 7);
@@ -501,20 +491,12 @@ function UserLedgerWorkspace() {
         (monthKey === currentRoot && !hasEarlierTx);
 
       if (isEditingRoot) {
-        const nextOverrides = { ...prev.manualOverrides };
-        if (currentRoot) delete nextOverrides[currentRoot];
-        delete nextOverrides[targetMonth];
-        for (const k of Object.keys(nextOverrides)) {
-          if (compareMonths(k, targetMonth) < 0) {
-            delete nextOverrides[k];
-          }
-        }
         return {
           ...prev,
           rootMonth: targetMonth,
           rootDate: resolvedDate,
           rootBalance: value,
-          manualOverrides: nextOverrides,
+          manualOverrides: {},
           startingDates: {
             ...(prev.startingDates ?? {}),
             [targetMonth]: resolvedDate,
@@ -2987,16 +2969,83 @@ function UserLedgerWorkspace() {
     }
   };
 
+  const handleAddDeficitBankTransaction = (payload: {
+    date: string;
+    type: TransactionType;
+    amount: number;
+    description: string;
+  }) => {
+    const cleanAmount = Math.round(Math.max(0, payload.amount) * 100) / 100;
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) return;
+    const cleanDate = isValidDateKey(payload.date) ? payload.date : getTodayDateKey();
+    const cleanDesc =
+      payload.description.trim().slice(0, 200) ||
+      (payload.type === 'inflow' ? 'Saved to Deficit Bank' : 'Withdrawn from Deficit Bank');
+
+    const entry: DeficitBankTransaction = {
+      id: createTransactionId(),
+      date: cleanDate,
+      type: payload.type,
+      amount: cleanAmount,
+      description: cleanDesc,
+      createdAt: Date.now(),
+    };
+
+    commitStateChange((prev) => ({
+      ...prev,
+      deficitBankTransactions: [...(prev.deficitBankTransactions ?? []), entry],
+    }));
+  };
+
+  const handleUpdateDeficitBankTransaction = (
+    id: string,
+    payload: {
+      date: string;
+      type: TransactionType;
+      amount: number;
+      description: string;
+    }
+  ) => {
+    const cleanAmount = Math.round(Math.max(0, payload.amount) * 100) / 100;
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) return;
+    const cleanDate = isValidDateKey(payload.date) ? payload.date : getTodayDateKey();
+    const cleanDesc =
+      payload.description.trim().slice(0, 200) ||
+      (payload.type === 'inflow' ? 'Saved to Deficit Bank' : 'Withdrawn from Deficit Bank');
+
+    commitStateChange((prev) => ({
+      ...prev,
+      deficitBankTransactions: (prev.deficitBankTransactions ?? []).map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              date: cleanDate,
+              type: payload.type,
+              amount: cleanAmount,
+              description: cleanDesc,
+            }
+          : item
+      ),
+    }));
+  };
+
+  const handleDeleteDeficitBankTransaction = (id: string) => {
+    commitStateChange((prev) => ({
+      ...prev,
+      deficitBankTransactions: (prev.deficitBankTransactions ?? []).filter(
+        (item) => item.id !== id
+      ),
+    }));
+  };
+
   return (
     <div id="top" className="h-dvh overflow-hidden text-slate-900 flex flex-col relative">
-      <LiquidGlassBackdrop
-        variant={activeTab === 'home' || activeTab === 'finance' ? 'dot-grid' : 'studio-white'}
-      />
+      <LiquidGlassBackdrop variant="dot-grid" />
 
       <TopNav
         alerts={alerts}
         paymentPriorities={paymentPriorities}
-        isHomeDotGrid={activeTab === 'home' || activeTab === 'finance'}
+        isHomeDotGrid
         onJumpToRow={handleJumpToRow}
         onOpenCardPriority={(card) => {
           setFocusedCardId(card.id);
@@ -3023,6 +3072,10 @@ function UserLedgerWorkspace() {
               cards={activeCards}
               ledgerState={state}
               hiddenIds={hiddenIds}
+              deficitBankTransactions={state.deficitBankTransactions ?? []}
+              onAddDeficitBankTransaction={handleAddDeficitBankTransaction}
+              onUpdateDeficitBankTransaction={handleUpdateDeficitBankTransaction}
+              onDeleteDeficitBankTransaction={handleDeleteDeficitBankTransaction}
               onOpenNewTransaction={() => {
                 setEditingTx(null);
                 setTxModalOpen(true);
@@ -3052,6 +3105,7 @@ function UserLedgerWorkspace() {
                 rows={activeRows}
                 allTransactions={state.transactions}
                 isAllTime={isAllTime}
+                onToggleAllTime={setIsAllTime}
                 viewedMonth={activeViewedMonth}
                 todayKey={todayKey}
                 currentOnHandBalance={currentOnHandBalance}
@@ -3080,13 +3134,11 @@ function UserLedgerWorkspace() {
                   setEditingTx(null);
                   setTxModalOpen(true);
                 }}
-              />
-
-              <MonthNavigator
-                viewedMonth={activeViewedMonth}
-                isAllTime={isAllTime}
-                onToggleAllTime={setIsAllTime}
-                onSelectMonth={handleSelectMonth}
+                startingBalance={kpiProps.startingBalance}
+                startingDate={kpiProps.startingDate}
+                startingMonthKey={kpiProps.monthKey}
+                isRootStart={kpiProps.isRoot}
+                onUpdateStartingBalance={handleUpdateStartingBalance}
               />
 
               <TrajectoryChart
@@ -3096,26 +3148,6 @@ function UserLedgerWorkspace() {
                   const found = activeRows.find((r) => r.id === txId);
                   if (found) handleJumpToRow(found);
                 }}
-              />
-
-              <KpiStrip
-                periodLabel={kpiProps.periodLabel}
-                monthKey={kpiProps.monthKey}
-                startingDate={kpiProps.startingDate}
-                isAllTime={isAllTime}
-                isRoot={kpiProps.isRoot}
-                isManualOverride={kpiProps.isManualOverride}
-                isPreviewBeforeRoot={kpiProps.isPreviewBeforeRoot}
-                startingBalance={kpiProps.startingBalance}
-                totalInflows={kpiProps.totalInflows}
-                inflowCount={kpiProps.inflowCount}
-                totalOutflows={kpiProps.totalOutflows}
-                outflowCount={kpiProps.outflowCount}
-                endingBalance={kpiProps.endingBalance}
-                lowestPoint={kpiProps.lowestPoint}
-                autoCarryoverValue={autoCarryoverValue}
-                onUpdateStartingBalance={handleUpdateStartingBalance}
-                onToggleManualMode={handleToggleManualMode}
               />
             </div>
           )}

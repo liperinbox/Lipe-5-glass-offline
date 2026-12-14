@@ -4,6 +4,7 @@ import {
   BusinessLoanFundingKind,
   BusinessLoanRecord,
   CalendarEvent,
+  DeficitBankTransaction,
   FinanceBankTransaction,
   FinanceBankTransactionType,
   LedgerState,
@@ -104,6 +105,7 @@ export const EMPTY_LEDGER_STATE: LedgerState = {
   businessLoans: [],
   calendarEnabled: true,
   calendarEvents: [],
+  deficitBankTransactions: [],
 };
 
 function findLegacyCachedLedgerState(): LedgerState | null {
@@ -988,6 +990,37 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     });
   }
 
+  const deficitBankTransactions: DeficitBankTransaction[] = [];
+  if (Array.isArray(obj.deficitBankTransactions)) {
+    obj.deficitBankTransactions.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const rec = item as Record<string, unknown>;
+      const date = typeof rec.date === 'string' ? rec.date.trim() : '';
+      if (!isValidDateKey(date)) return;
+      const rawAmount = Number(rec.amount);
+      if (!Number.isFinite(rawAmount) || rawAmount <= 0) return;
+      const amount = Math.round(rawAmount * 100) / 100;
+      const type = normalizeType(rec.type);
+      const description =
+        typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim().slice(0, 200)
+          : type === 'inflow'
+            ? 'Saved to Deficit Bank'
+            : 'Withdrawn from Deficit Bank';
+      deficitBankTransactions.push({
+        id: ensureValidId(rec.id),
+        date,
+        type,
+        amount,
+        description,
+        createdAt:
+          typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
+            ? rec.createdAt
+            : Date.now() + idx,
+      });
+    });
+  }
+
   const automationsEnabled = obj.automationsEnabled !== false;
   const cardsCashflowSyncEnabled = obj.cardsCashflowSyncEnabled !== false;
   const businessLoanEnabled = obj.businessLoanEnabled !== false;
@@ -1028,6 +1061,7 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     businessLoans,
     calendarEnabled,
     calendarEvents,
+    deficitBankTransactions,
   };
 }
 
@@ -1058,6 +1092,7 @@ export function exportLedgerJson(state: LedgerState): string {
     businessLoans: state.businessLoans ?? [],
     calendarEnabled: state.calendarEnabled !== false,
     calendarEvents: state.calendarEvents ?? [],
+    deficitBankTransactions: state.deficitBankTransactions ?? [],
     transactions: state.transactions,
   };
   return JSON.stringify(payload, null, 2);

@@ -283,6 +283,19 @@ export interface CalendarEvent {
   updatedAt?: number;
 }
 
+export interface DeficitBankTransaction {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** 'inflow' = save/deposit into Deficit Bank, 'outflow' = withdraw from Deficit Bank */
+  type: TransactionType;
+  /** Positive Philippine Peso amount */
+  amount: number;
+  /** Short label or note for this piggy bank entry */
+  description: string;
+  createdAt: number;
+}
+
 export interface LedgerState {
   /** YYYY-MM of the earliest anchor month, or null when uninitialized (zero default data) */
   rootMonth: string | null;
@@ -330,6 +343,8 @@ export interface LedgerState {
   calendarEnabled?: boolean;
   /** User-created Calendar events across all dates */
   calendarEvents?: CalendarEvent[];
+  /** Isolated Deficit Bank piggy-bank cashflow entries (does not affect main Cashflow) */
+  deficitBankTransactions?: DeficitBankTransaction[];
 }
 
 export interface ComputedTransactionRow extends Transaction {

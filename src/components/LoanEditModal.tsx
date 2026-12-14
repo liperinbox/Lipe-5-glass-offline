@@ -5,7 +5,6 @@ import {
   AppWindow,
   CheckCircle2,
   CreditCard,
-  Landmark,
   Plus,
   Tag,
   Trash2,
@@ -727,17 +726,6 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                     Credit
                   </button>
                 </div>
-                <div
-                  className={`rounded-xl border px-3.5 py-2 text-[11.5px] font-medium ${
-                    loanMode === 'credit'
-                      ? 'bg-slate-100/90 border-slate-200 text-slate-600'
-                      : 'bg-[#fae6ff]/70 border-[#e6b8f5] text-slate-700'
-                  }`}
-                >
-                  {loanMode === 'credit'
-                    ? 'Happening date appears in Cashflow in gray (display-only, excluded from balance math); due outflows remain active.'
-                    : 'Happening date adds an active loan inflow to Cashflow (+ bank) and schedules all connected due outflows.'}
-                </div>
               </div>
 
               {/* Tags Selector (opens centered floating tag overlay) */}
@@ -938,34 +926,6 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                     </div>
                   </div>
                 )}
-                {loanMode === 'cash' && savingsApps.length > 0 && (
-                  <div className="mt-3">
-                    <label
-                      htmlFor="loan-edit-deposit-bank"
-                      className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
-                    >
-                      <Landmark className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                      <span>Store Cash in Bank / Savings</span>
-                    </label>
-                    <select
-                      id="loan-edit-deposit-bank"
-                      value={loanDepositBankId}
-                      onChange={(e) => {
-                        setLoanDepositBankId(e.target.value);
-                        setError(null);
-                      }}
-                      className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
-                    >
-                      <option value="">Main Cashflow Only (No specific bank)</option>
-                      {savingsApps.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.name}
-                          {app.id === defaultSavingsAppId ? ' (Default)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
 
               {/* Description */}
@@ -1013,8 +973,17 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                 </div>
 
                 {dueDrafts.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-500">
-                    No due dates remaining. Add at least one due date below to save this loan.
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-4 flex flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
+                    <span>No due dates remaining.</span>
+                    <button
+                      type="button"
+                      onClick={handleAddDueDate}
+                      aria-label="Add due date"
+                      title="Add due date"
+                      className="w-10 h-10 rounded-lg border border-dashed border-[#c084fc] bg-[#fae6ff]/70 hover:border-[#a855f7] hover:bg-[#fae6ff] text-[#7e22ce] inline-flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1025,8 +994,8 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                           key={item.id ?? `new-due-${idx}`}
                           className="rounded-xl border border-[#e6b8f5] bg-[#fae6ff]/45 p-2.5 space-y-1.5"
                         >
-                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                            <div className="flex-1 min-w-[140px]">
+                          <div className="flex items-end gap-1.5 sm:gap-2">
+                            <div className="flex-1 min-w-[120px]">
                               <label
                                 htmlFor={`loan-edit-due-${idx}`}
                                 className="block text-[11px] font-semibold text-slate-600 mb-1"
@@ -1041,11 +1010,11 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                                 aria-label={`Due Date ${idx + 1}`}
                                 value={item.date}
                                 onChange={(e) => handleChangeDueDateAt(idx, e.target.value)}
-                                className="w-full h-10 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
+                                className="w-full h-10 px-2 sm:px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 focus:outline-none focus:border-[#31b5ff]"
                               />
                             </div>
 
-                            <div className="w-28 shrink-0">
+                            <div className="w-[76px] sm:w-24 shrink-0">
                               <label
                                 htmlFor={`loan-edit-interest-${idx}`}
                                 className="block text-[11px] font-semibold text-slate-600 mb-1"
@@ -1061,25 +1030,35 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                                   aria-label={`Interest percentage for Due Date ${idx + 1}`}
                                   value={item.interestPct}
                                   onChange={(e) => handleChangeInterestAt(idx, e.target.value)}
-                                  className="w-full h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                                  className="w-full h-10 pl-2 pr-5 sm:pl-2.5 sm:pr-6 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums text-gray-600 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
                                 />
-                                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 pointer-events-none">
+                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 pointer-events-none">
                                   %
                                 </span>
                               </div>
                             </div>
 
-                            <div className="self-end">
+                            {idx === dueDrafts.length - 1 && (
                               <button
                                 type="button"
-                                onClick={() => setPendingRemoveIdx(idx)}
-                                aria-label={`Delete Due Date ${idx + 1}`}
-                                title={`Delete Due Date ${idx + 1}`}
-                                className="w-10 h-10 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-[#ff0000] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                onClick={handleAddDueDate}
+                                aria-label="Add due date"
+                                title="Add due date"
+                                className="w-10 h-10 rounded-lg border border-dashed border-[#c084fc] bg-[#fae6ff]/70 hover:border-[#a855f7] hover:bg-[#fae6ff] text-[#7e22ce] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Plus className="w-4 h-4" />
                               </button>
-                            </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setPendingRemoveIdx(idx)}
+                              aria-label={`Delete Due Date ${idx + 1}`}
+                              title={`Delete Due Date ${idx + 1}`}
+                              className="w-10 h-10 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-[#ff0000] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
 
                           {loanCalculation.validTotal > 0 && calc && (
@@ -1099,15 +1078,6 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                     })}
                   </div>
                 )}
-
-                <button
-                  type="button"
-                  onClick={handleAddDueDate}
-                  className="w-full h-11 rounded-xl border border-dashed border-[#c084fc] bg-[#fae6ff]/70 hover:border-[#a855f7] hover:bg-[#fae6ff] text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Due Date</span>
-                </button>
 
                 {loanCalculation.validTotal > 0 && (
                   <div className="rounded-xl bg-[#fae6ff] border border-[#e6b8f5] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">

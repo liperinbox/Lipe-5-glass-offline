@@ -62,7 +62,7 @@ export const AuthScreen: React.FC = () => {
   // Pending Email Verification Screen
   if (user && !emailVerified) {
     return (
-      <main className="min-h-screen bg-[#ffffff] text-gray-600 flex items-center justify-center p-4 sm:p-6">
+      <main className="min-h-screen home-dot-grid text-gray-600 flex items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-[420px] flex flex-col items-center">
           <div className="mb-6">
             <BrandLogo imgClassName="h-14 sm:h-16 w-auto" />
@@ -133,7 +133,7 @@ export const AuthScreen: React.FC = () => {
   }
 
   return (
-    <main className="min-h-screen lg-canvas text-[#808796] flex items-center justify-center p-4 sm:p-6">
+    <main className="min-h-screen home-dot-grid text-[#808796] flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-[460px] flex flex-col items-center">
         {/* Official Brand Logo */}
         <div className="mb-6">

@@ -1186,6 +1186,32 @@ export const DebitCardMiniCashflow: React.FC<DebitCardMiniCashflowProps> = ({
                 expanded ? '' : 'max-h-[210px] overflow-y-auto overscroll-contain'
               }`}
             >
+              {(effectiveMonth === 'all' || effectiveMonth === availableMonths[0]) && (
+                <div className="grid grid-cols-[62px_minmax(0,1fr)_82px_86px] sm:grid-cols-[72px_minmax(0,1fr)_96px_104px] gap-2 items-center px-3 py-2 bg-slate-50/75">
+                  <div className="min-w-0">
+                    <p className="font-mono tabular-nums text-[11px] font-semibold leading-tight text-slate-500 whitespace-nowrap">
+                      Start
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11.5px] font-semibold text-slate-700 truncate leading-tight">
+                      Initial Balance
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-mono tabular-nums text-[11.5px] text-slate-400">—</p>
+                  </div>
+                  <div className="text-right">
+                    <p
+                      className={`font-mono tabular-nums text-[11.5px] font-bold whitespace-nowrap ${
+                        openingBalance < 0 ? 'text-[#ff0000]' : 'text-slate-800'
+                      }`}
+                    >
+                      {formatPeso(openingBalance)}
+                    </p>
+                  </div>
+                </div>
+              )}
               {visibleRows.map((row, idx) => {
                 const isToday = row.date === todayKey;
                 const isPositive = row.signedDelta >= 0;

@@ -19,6 +19,7 @@ import {
   Repeat,
   Search,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -59,6 +60,7 @@ interface LedgerTableProps {
   rows: ComputedTransactionRow[];
   allTransactions: Transaction[];
   isAllTime: boolean;
+  onToggleAllTime: (val: boolean) => void;
   viewedMonth: string | null;
   todayKey: string;
   currentOnHandBalance: number;
@@ -88,6 +90,11 @@ interface LedgerTableProps {
   onDeleteSelected: () => void;
   onOpenAutomation?: (automationId: string) => void;
   onAddTransaction: () => void;
+  startingBalance: number;
+  startingDate: string;
+  startingMonthKey: string;
+  isRootStart?: boolean;
+  onUpdateStartingBalance?: (monthKey: string, value: number, date?: string) => void;
 }
 
 type OptionsFilterValue = 'all' | TransactionSourceKind | 'favorite' | 'loan';
@@ -203,6 +210,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   rows,
   allTransactions,
   isAllTime,
+  onToggleAllTime,
   viewedMonth,
   todayKey,
   currentOnHandBalance,
@@ -228,7 +236,37 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   onDeleteSelected,
   onOpenAutomation,
   onAddTransaction,
+  startingBalance,
+  startingDate,
+  startingMonthKey,
+  isRootStart = false,
+  onUpdateStartingBalance,
 }) => {
+  const [editingStartRow, setEditingStartRow] = useState(false);
+  const [draftStartBalance, setDraftStartBalance] = useState(String(startingBalance));
+  const [draftStartDate, setDraftStartDate] = useState(startingDate);
+
+  useEffect(() => {
+    setDraftStartBalance(String(startingBalance));
+    setDraftStartDate(startingDate);
+    setEditingStartRow(false);
+  }, [startingBalance, startingDate, startingMonthKey]);
+
+  const handleSaveStartRow = () => {
+    if (!onUpdateStartingBalance) {
+      setEditingStartRow(false);
+      return;
+    }
+    const cleaned = draftStartBalance.replace(/,/g, '').trim();
+    const numeric = cleaned === '' ? 0 : Number(cleaned);
+    if (!Number.isFinite(numeric)) {
+      setDraftStartBalance(String(startingBalance));
+      setEditingStartRow(false);
+      return;
+    }
+    onUpdateStartingBalance(startingMonthKey, numeric, draftStartDate || startingDate);
+    setEditingStartRow(false);
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -517,7 +555,31 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     todayHumanDate,
   ]);
 
+  const hasActiveDropdownFilter =
+    typeFilter !== 'all' ||
+    sourceKindFilter !== 'all' ||
+    sourceItemFilter !== 'all';
+
+  const hasActiveFilter =
+    searchQuery.trim().length > 0 || hasActiveDropdownFilter;
+
   const timelineEntries = useMemo<TimelineEntry[]>(() => {
+    if (hasActiveFilter && filteredRows.length === 0) {
+      return [];
+    }
+
+    const shouldIncludeStart = isAllTime || isRootStart;
+    const startEntry: TimelineEntry | null = shouldIncludeStart
+      ? {
+          kind: 'start',
+          key: `start-${startingMonthKey}`,
+          date: startingDate,
+          monthKey: startingMonthKey,
+          balance: startingBalance,
+          label: 'Initial Balance',
+        }
+      : null;
+
     const txEntries: TimelineEntry[] = filteredRows.map((row) => ({
       kind: 'tx',
       key: `tx-${row.id}`,
@@ -527,7 +589,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     }));
 
     if (!shouldIncludeToday) {
-      return txEntries;
+      return startEntry ? [startEntry, ...txEntries] : txEntries;
     }
 
     const todayEntry: TimelineEntry = {
@@ -539,15 +601,29 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     };
 
     const insertIdx = txEntries.findIndex((entry) => entry.date > todayKey);
-    if (insertIdx === -1) {
-      return [...txEntries, todayEntry];
-    }
-    return [
-      ...txEntries.slice(0, insertIdx),
-      todayEntry,
-      ...txEntries.slice(insertIdx),
-    ];
-  }, [filteredRows, shouldIncludeToday, todayKey, todayMonth, currentOnHandBalance]);
+    const mergedWithToday =
+      insertIdx === -1
+        ? [...txEntries, todayEntry]
+        : [
+            ...txEntries.slice(0, insertIdx),
+            todayEntry,
+            ...txEntries.slice(insertIdx),
+          ];
+
+    return startEntry ? [startEntry, ...mergedWithToday] : mergedWithToday;
+  }, [
+    hasActiveFilter,
+    filteredRows,
+    startingMonthKey,
+    startingDate,
+    startingBalance,
+    isAllTime,
+    isRootStart,
+    shouldIncludeToday,
+    todayKey,
+    todayMonth,
+    currentOnHandBalance,
+  ]);
 
   const todayEntry = useMemo(
     () =>
@@ -645,15 +721,23 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   const getDistinctGroupTagItems = (group: CashflowMergedGroupEntry): FilterOptionItem[] => {
     const seen = new Set<string>();
     const items: FilterOptionItem[] = [];
-    for (const child of group.children) {
-      if (!child.sourceKind || !child.sourceId) continue;
-      const key = `${child.sourceKind}:${child.sourceId}`;
-      if (seen.has(key)) continue;
+    const pushKey = (key: string) => {
+      if (seen.has(key) || items.length >= 4) return;
       const item = itemLookup.get(key);
-      if (!item) continue;
+      if (!item) return;
       seen.add(key);
       items.push(item);
-      if (items.length >= 3) break;
+    };
+
+    for (const child of group.children) {
+      if (child.sourceKind && child.sourceId) {
+        pushKey(`${child.sourceKind}:${child.sourceId}`);
+      } else if (child.descriptionTags && child.descriptionTags.length > 0) {
+        for (const tagKey of child.descriptionTags) {
+          pushKey(tagKey);
+        }
+      }
+      if (items.length >= 4) break;
     }
     return items;
   };
@@ -1002,14 +1086,6 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
       window.removeEventListener('resize', scheduleMeasure);
     };
   }, [activeRowId, isSelectionMode, dragVisual, filteredRows]);
-
-  const hasActiveDropdownFilter =
-    typeFilter !== 'all' ||
-    sourceKindFilter !== 'all' ||
-    sourceItemFilter !== 'all';
-
-  const hasActiveFilter =
-    searchQuery.trim().length > 0 || hasActiveDropdownFilter;
 
   const triggerCopyAnimation = useCallback(
     (createdPairs: Array<{ sourceId: string; newId: string }>) => {
@@ -1517,7 +1593,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     >
       {/* Ledger Header (Fixed at Top of Liquid Glass Sheet) */}
       <div className="p-4 sm:p-5 border-b border-[rgba(130,138,152,0.14)] space-y-3 shrink-0 bg-white/50 backdrop-blur-xl z-30">
-        {/* Aligned Header Row: Cashflow | Search | Filter | Select | New entry */}
+        {/* Aligned Header Row: Cashflow | View Mode | Search | Filter | Select | New entry */}
         <div className="flex items-center justify-between gap-2 sm:gap-3">
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-semibold tracking-[-0.02em] text-[#525866] leading-tight whitespace-nowrap">
@@ -1534,7 +1610,31 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-1 min-w-0 items-center justify-end gap-1.5 sm:gap-2">
+          <div className="flex flex-1 min-w-0 items-center justify-end gap-1 sm:gap-2">
+            {/* Single-Icon Month View / All-Time View Toggle */}
+            <button
+              type="button"
+              aria-label={isAllTime ? 'Switch to Month view' : 'Switch to All-time view'}
+              aria-pressed={isAllTime}
+              title={
+                isAllTime
+                  ? 'All-time view — click for Month view'
+                  : 'Month view — click for All-time view'
+              }
+              onClick={() => onToggleAllTime(!isAllTime)}
+              className={`inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] transition-all shrink-0 cursor-pointer ${
+                isAllTime
+                  ? 'lg-btn-tinted'
+                  : 'lg-glass-control text-[#525866]'
+              }`}
+            >
+              {isAllTime ? (
+                <Layers className="w-4 h-4" />
+              ) : (
+                <CalendarDays className="w-4 h-4" />
+              )}
+            </button>
+
             {/* Unified Search Icon Button */}
             <button
               type="button"
@@ -1548,7 +1648,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                   return next;
                 });
               }}
-              className={`inline-flex items-center justify-center w-11 h-11 rounded-[14px] transition-all shrink-0 cursor-pointer ${
+              className={`inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] transition-all shrink-0 cursor-pointer ${
                 searchOpen || searchQuery.trim().length > 0
                   ? 'lg-btn-tinted'
                   : 'lg-glass-control text-[#525866]'
@@ -1564,7 +1664,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
               aria-expanded={filterOpen}
               title={filterOpen ? 'Hide filters' : 'Filters'}
               onClick={() => setFilterOpen((prev) => !prev)}
-              className={`relative inline-flex items-center justify-center w-11 h-11 rounded-[14px] transition-all shrink-0 cursor-pointer ${
+              className={`relative inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] transition-all shrink-0 cursor-pointer ${
                 filterOpen || hasActiveDropdownFilter
                   ? 'lg-btn-tinted'
                   : 'lg-glass-control text-[#525866]'
@@ -1595,7 +1695,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                   setIsSelectionMode(true);
                 }
               }}
-              className={`inline-flex items-center justify-center w-11 h-11 rounded-[14px] transition-all shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] transition-all shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 isSelectionMode
                   ? 'lg-btn-tinted'
                   : 'lg-glass-control text-[#525866]'
@@ -1609,7 +1709,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
               aria-label="New entry"
               title="New entry"
               onClick={onAddTransaction}
-              className="inline-flex items-center justify-center sm:gap-1.5 w-11 h-11 sm:w-auto sm:min-h-[44px] sm:px-5 rounded-full lg-btn-primary font-semibold text-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center sm:gap-1.5 w-10 h-10 sm:w-auto sm:min-h-[44px] sm:px-5 rounded-full lg-btn-primary font-semibold text-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">New entry</span>
@@ -2023,6 +2123,140 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                     </tr>
 
                     {group.entries.map((entry) => {
+                      if (entry.kind === 'start') {
+                        const isStartNegative = entry.balance < 0;
+                        return (
+                          <tr
+                            key={entry.key}
+                            id="tx-row-start"
+                            className="bg-slate-50/75 hover:bg-slate-100/70 transition-colors"
+                          >
+                            {/* 1. Date */}
+                            <td
+                              className="py-2.5 pl-4 pr-1 border-b border-slate-100 font-mono tabular-nums text-[11px] font-semibold text-slate-600 whitespace-nowrap w-px"
+                              title={entry.date}
+                            >
+                              {formatDayOfMonth(entry.date)}
+                            </td>
+
+                            {/* 2. Tag / Icon */}
+                            <td className="py-2.5 pl-1 pr-2 border-b border-slate-100 whitespace-nowrap w-px">
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="w-[18px] h-[18px] rounded-[5px] bg-[#E0F4FF] text-[#0284C7] inline-flex items-center justify-center shrink-0">
+                                  <Wallet className="w-3 h-3" />
+                                </span>
+                                <span className="text-[11px] font-semibold text-slate-700">
+                                  {entry.label}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* 3. Amount */}
+                            <td className="py-2.5 pl-1.5 pr-2 border-b border-slate-100 text-left font-mono tabular-nums text-[12px] text-slate-400 whitespace-nowrap w-px">
+                              —
+                            </td>
+
+                            {/* 4. Running / Net Balance */}
+                            <td
+                              className={`py-2.5 pl-2 pr-3 border-b border-slate-100 text-right font-mono tabular-nums text-[12.5px] font-bold whitespace-nowrap w-px ${
+                                isStartNegative ? 'text-[#ff0000]' : 'text-slate-700'
+                              }`}
+                            >
+                              {editingStartRow ? (
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label="Starting balance amount"
+                                  value={draftStartBalance}
+                                  onChange={(e) => setDraftStartBalance(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleSaveStartRow();
+                                    if (e.key === 'Escape') setEditingStartRow(false);
+                                  }}
+                                  autoFocus
+                                  className="w-28 h-7 px-2 rounded-lg bg-white border border-[#31b5ff] text-right font-mono text-xs text-slate-800 focus:outline-none"
+                                />
+                              ) : (
+                                formatPeso(entry.balance)
+                              )}
+                            </td>
+
+                            {/* 5. Description */}
+                            <td className="py-2.5 pl-3 pr-2 border-b border-slate-100 text-[12.5px] text-slate-600">
+                              {editingStartRow ? (
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="date"
+                                    min="1970-01-01"
+                                    max="2999-12-31"
+                                    aria-label="Starting balance date"
+                                    value={draftStartDate}
+                                    onChange={(e) => setDraftStartDate(e.target.value)}
+                                    className="h-7 px-2 rounded-lg bg-white border border-slate-200 text-xs font-mono text-slate-700 focus:outline-none focus:border-[#31b5ff]"
+                                  />
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-slate-700">
+                                    {entry.label}
+                                  </span>
+                                  <span className="text-slate-300" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="text-xs font-medium text-slate-500">
+                                    {formatHumanDate(entry.date)}
+                                  </span>
+                                </div>
+                              )}
+                            </td>
+
+                            {/* 6. Actions */}
+                            <td className="py-2.5 pl-1.5 pr-4 border-b border-slate-100 text-right w-px">
+                              {onUpdateStartingBalance ? (
+                                editingStartRow ? (
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveStartRow}
+                                      aria-label="Save starting balance"
+                                      title="Save"
+                                      className="w-7 h-7 rounded-lg bg-[#31b5ff] text-white inline-flex items-center justify-center hover:bg-[#18A4F5] cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDraftStartBalance(String(startingBalance));
+                                        setDraftStartDate(startingDate);
+                                        setEditingStartRow(false);
+                                      }}
+                                      aria-label="Cancel editing starting balance"
+                                      title="Cancel"
+                                      className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 inline-flex items-center justify-center hover:bg-slate-100 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingStartRow(true)}
+                                    aria-label={`Edit ${entry.label}`}
+                                    title={`Edit ${entry.label}`}
+                                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-[#0284C7] hover:bg-[#E0F4FF]/70 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              ) : (
+                                <span className="text-xs text-slate-300">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      }
+
                       if (entry.kind === 'today') {
                         const isTodayNegative = entry.runningBalance < 0;
                         const isTodayPartingBelow = partingBelowKeys.has(entry.key);
@@ -2701,106 +2935,52 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 </span>
                               </td>
 
-                              {/* 2. Tag */}
+                              {/* 2. Icons only (no Day summary / tag count / tag name text) */}
                               <td
                                 className={`${cellPy} pl-1 pr-1.5 border-b border-slate-100 whitespace-nowrap w-px`}
                               >
-                                {entry.hasMultipleTags ? (
-                                  (() => {
-                                    const distinctItems = getDistinctGroupTagItems(entry);
+                                {(() => {
+                                  const distinctItems = getDistinctGroupTagItems(entry);
+                                  if (distinctItems.length > 0) {
                                     return (
-                                      <div
-                                        className="inline-flex items-center gap-1.5 max-w-[132px]"
-                                        title={
-                                          distinctItems.length > 0
-                                            ? distinctItems.map((i) => i.name).join(', ')
-                                            : `${entry.children.length} entries`
-                                        }
+                                      <span
+                                        className="inline-flex items-center -space-x-1 shrink-0"
+                                        title={distinctItems.map((i) => i.name).join(', ')}
                                       >
-                                        {distinctItems.length > 0 ? (
-                                          <span className="inline-flex items-center -space-x-1 shrink-0">
-                                            {distinctItems.map((item) => (
-                                              <span
-                                                key={item.key}
-                                                className="inline-flex ring-1 ring-white rounded-[5px]"
-                                              >
-                                                {renderAssignedLogoBadge(
-                                                  item,
-                                                  true,
-                                                  false,
-                                                  isPastDate
-                                                )}
-                                              </span>
-                                            ))}
+                                        {distinctItems.map((item) => (
+                                          <span
+                                            key={item.key}
+                                            className="inline-flex ring-1 ring-white rounded-[5px]"
+                                          >
+                                            {renderAssignedLogoBadge(
+                                              item,
+                                              true,
+                                              false,
+                                              isPastDate,
+                                              distinctItems.length === 1 && isRedDefaultAutoIcon
+                                                ? '#ff0000'
+                                                : undefined
+                                            )}
                                           </span>
-                                        ) : (
-                                          <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                        )}
-                                        <span
-                                          className={`${
-                                            isPastDate
-                                              ? 'text-[10px] font-medium text-slate-500'
-                                              : 'text-[11px] font-semibold text-gray-700'
-                                          } truncate`}
-                                        >
-                                          {distinctItems.length > 1
-                                            ? `${distinctItems.length} tags`
-                                            : 'Day summary'}
-                                        </span>
-                                      </div>
+                                        ))}
+                                      </span>
                                     );
-                                  })()
-                                ) : assignedItem ? (
-                                  <div
-                                    className="inline-flex items-center gap-1.5 max-w-[120px]"
-                                    title={assignedItem.name}
-                                  >
-                                    <span className="shrink-0">
-                                      {renderAssignedLogoBadge(
-                                        assignedItem,
-                                        true,
-                                        !isPastDate,
-                                        isPastDate,
-                                        isRedDefaultAutoIcon ? '#ff0000' : undefined
-                                      )}
-                                    </span>
-                                    <span
-                                      className={`${
-                                        isPastDate
-                                          ? 'text-[10px] font-medium text-slate-500'
-                                          : 'text-[11px] font-semibold text-gray-700'
-                                      } truncate`}
-                                    >
-                                      {assignedItem.name}
-                                    </span>
-                                  </div>
-                                ) : isRedDefaultAutoIcon ? (
-                                  <div
-                                    className="inline-flex items-center gap-1.5 max-w-[120px]"
-                                    title={entry.tagName}
-                                  >
-                                    <span className="shrink-0">
-                                      {renderDefaultAutomationFallbackLogo(
-                                        entry.tagName,
-                                        isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]',
-                                        'w-2.5 h-2.5'
-                                      )}
-                                    </span>
-                                    <span
-                                      className={`${
-                                        isPastDate
-                                          ? 'text-[10px] font-medium text-slate-500'
-                                          : 'text-[11px] font-semibold text-gray-700'
-                                      } truncate`}
-                                    >
-                                      {entry.tagName}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] font-semibold text-gray-700">
-                                    {entry.tagName}
-                                  </span>
-                                )}
+                                  }
+                                  if (isRedDefaultAutoIcon) {
+                                    return (
+                                      <span className="inline-flex shrink-0" title={entry.tagName}>
+                                        {renderDefaultAutomationFallbackLogo(
+                                          entry.tagName,
+                                          isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]',
+                                          'w-2.5 h-2.5'
+                                        )}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  );
+                                })()}
                               </td>
 
                               {/* 3. Summed / Net Cashflow Amount */}
@@ -2838,7 +3018,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 </div>
                               </td>
 
-                              {/* 4. Ending Net Balance */}
+                              {/* 4. Ending Running Balance */}
                               <td
                                 className={`${cellPy} pl-2 pr-3 border-b border-slate-100 text-right font-mono tabular-nums ${
                                   isPastDate ? 'text-[11.25px]' : 'text-[12.5px]'
@@ -2853,7 +3033,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 {formatPeso(entry.endingBalance)}
                               </td>
 
-                              {/* 5. Description (unboxed inline summary — zero pill clutter) */}
+                              {/* 5. Highlighted Description & Compact Description */}
                               <td
                                 className={`${cellPy} pl-3 pr-2 border-b border-slate-100 ${
                                   isPastDate
@@ -2862,18 +3042,20 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 }`}
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-semibold text-[#0284C7]">
-                                    {entry.children.length} entries
-                                  </span>
-                                  {entry.descriptionPreview && (
-                                    <>
-                                      <span className="text-slate-300" aria-hidden="true">
-                                        ·
-                                      </span>
-                                      <span className="font-medium text-slate-600 truncate max-w-[260px] lg:max-w-[380px]">
-                                        {entry.descriptionPreview}
-                                      </span>
-                                    </>
+                                  {entry.highlightedDescription && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#FAF7C2] text-slate-800 font-semibold truncate max-w-[220px] lg:max-w-[300px]">
+                                      {entry.highlightedDescription}
+                                    </span>
+                                  )}
+                                  {entry.highlightedDescription && entry.compactDescription && (
+                                    <span className="text-slate-300" aria-hidden="true">
+                                      ·
+                                    </span>
+                                  )}
+                                  {entry.compactDescription && (
+                                    <span className="font-medium text-slate-600 truncate max-w-[260px] lg:max-w-[380px]">
+                                      {entry.compactDescription}
+                                    </span>
                                   )}
                                   {entry.isNegativeBalance && (
                                     <span
@@ -2900,37 +3082,24 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     isPastDate ? 'min-h-[26px]' : 'min-h-[30px]'
                                   }`}
                                 >
-                                  {entry.anyHearted && (
-                                    <span
-                                      className="p-1 inline-flex items-center justify-center text-rose-500"
-                                      title="Contains highlighted entry"
-                                    >
-                                      <Heart
-                                        className={`${
-                                          isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                                        } fill-rose-500`}
-                                      />
-                                    </span>
-                                  )}
                                   <button
                                     type="button"
                                     aria-expanded={isExpanded}
                                     aria-label={
                                       isExpanded
-                                        ? `Minimize ${entry.children.length} ${entry.tagName} entries on ${formatHumanDate(entry.date)}`
-                                        : `View ${entry.children.length} ${entry.tagName} entries on ${formatHumanDate(entry.date)}`
+                                        ? `Minimize merged entries on ${formatHumanDate(entry.date)}`
+                                        : `Expand merged entries on ${formatHumanDate(entry.date)}`
                                     }
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       toggleGroupExpanded(entry);
                                     }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#0284C7] hover:bg-[#E0F4FF]/80 transition-colors cursor-pointer whitespace-nowrap"
+                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[#0284C7] hover:bg-[#E0F4FF]/80 transition-colors cursor-pointer"
                                   >
-                                    <span>{isExpanded ? 'Minimize' : 'View'}</span>
                                     {isExpanded ? (
-                                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                      <ChevronDown className="w-4 h-4 shrink-0" />
                                     ) : (
-                                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                                      <ChevronRight className="w-4 h-4 shrink-0" />
                                     )}
                                   </button>
                                 </div>
@@ -3013,6 +3182,107 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                   </div>
 
                   {group.entries.map((entry) => {
+                    if (entry.kind === 'start') {
+                      const isStartNegative = entry.balance < 0;
+                      return (
+                        <div
+                          key={entry.key}
+                          id="tx-row-m-start"
+                          className="px-3.5 py-2.5 bg-slate-50/75 border-b border-slate-100"
+                        >
+                          {editingStartRow ? (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-slate-700">
+                                  Edit {entry.label}
+                                </span>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveStartRow}
+                                    aria-label="Save starting balance"
+                                    className="w-7 h-7 rounded-lg bg-[#31b5ff] text-white inline-flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDraftStartBalance(String(startingBalance));
+                                      setDraftStartDate(startingDate);
+                                      setEditingStartRow(false);
+                                    }}
+                                    aria-label="Cancel editing starting balance"
+                                    className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 inline-flex items-center justify-center cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label="Starting balance amount"
+                                  value={draftStartBalance}
+                                  onChange={(e) => setDraftStartBalance(e.target.value)}
+                                  className="h-9 px-2.5 rounded-lg bg-white border border-[#31b5ff] text-xs font-mono tabular-nums text-slate-800 focus:outline-none"
+                                />
+                                <input
+                                  type="date"
+                                  min="1970-01-01"
+                                  max="2999-12-31"
+                                  aria-label="Starting balance date"
+                                  value={draftStartDate}
+                                  onChange={(e) => setDraftStartDate(e.target.value)}
+                                  className="h-9 px-2 rounded-lg bg-white border border-slate-200 text-xs font-mono text-slate-700 focus:outline-none focus:border-[#31b5ff]"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2.5">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] -ml-1 font-mono tabular-nums text-[11px] font-semibold text-slate-600 shrink-0">
+                                  {formatDayOfMonth(entry.date)}
+                                </span>
+                                <span className="w-5 h-5 rounded-md bg-[#E0F4FF] text-[#0284C7] inline-flex items-center justify-center shrink-0">
+                                  <Wallet className="w-3 h-3" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold text-slate-700 truncate leading-tight">
+                                    {entry.label}
+                                  </p>
+                                  <p className="text-[10.5px] font-medium text-slate-500 truncate mt-0.5 leading-tight">
+                                    {formatHumanDate(entry.date)}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`text-xs font-mono tabular-nums font-bold ${
+                                    isStartNegative ? 'text-[#ff0000]' : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatPeso(entry.balance)}
+                                </span>
+                                {onUpdateStartingBalance && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingStartRow(true)}
+                                    aria-label={`Edit ${entry.label}`}
+                                    title={`Edit ${entry.label}`}
+                                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-[#0284C7] hover:bg-[#E0F4FF]/70 inline-flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
                     if (entry.kind === 'today') {
                       const isTodayNegative = entry.runningBalance < 0;
                       const isTodayPartingBelow = partingBelowKeys.has(entry.key);
@@ -3486,12 +3756,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 >
                                   {formatDayOfMonth(entry.date)}
                                 </span>
-                                {entry.hasMultipleTags ? (
-                                  (() => {
-                                    const distinctItems = getDistinctGroupTagItems(entry);
-                                    if (distinctItems.length === 0) {
-                                      return <Layers className="w-4 h-4 text-slate-400 shrink-0" />;
-                                    }
+                                {(() => {
+                                  const distinctItems = getDistinctGroupTagItems(entry);
+                                  if (distinctItems.length > 0) {
                                     return (
                                       <span className="inline-flex items-center -space-x-1 shrink-0">
                                         {distinctItems.map((item) => (
@@ -3499,52 +3766,53 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                             key={item.key}
                                             className="inline-flex ring-1 ring-white rounded-[5px]"
                                           >
-                                            {renderAssignedLogoBadge(item, true, isPastDate, false)}
+                                            {renderAssignedLogoBadge(
+                                              item,
+                                              true,
+                                              isPastDate,
+                                              false,
+                                              distinctItems.length === 1 && isRedDefaultAutoIcon
+                                                ? '#ff0000'
+                                                : undefined
+                                            )}
                                           </span>
                                         ))}
                                       </span>
                                     );
-                                  })()
-                                ) : assignedItem ? (
-                                  <span className="shrink-0">
-                                    {renderAssignedLogoBadge(
-                                      assignedItem,
-                                      true,
-                                      isPastDate,
-                                      false,
-                                      isRedDefaultAutoIcon ? '#ff0000' : undefined
-                                    )}
-                                  </span>
-                                ) : isRedDefaultAutoIcon ? (
-                                  <span className="shrink-0">
-                                    {renderDefaultAutomationFallbackLogo(
-                                      entry.tagName,
-                                      isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5',
-                                      isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
-                                    )}
-                                  </span>
-                                ) : null}
+                                  }
+                                  if (isRedDefaultAutoIcon) {
+                                    return (
+                                      <span className="shrink-0">
+                                        {renderDefaultAutomationFallbackLogo(
+                                          entry.tagName,
+                                          isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5',
+                                          isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'
+                                        )}
+                                      </span>
+                                    );
+                                  }
+                                  return <Layers className="w-4 h-4 text-slate-400 shrink-0" />;
+                                })()}
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <span
-                                      className={`${
-                                        isPastDate
-                                          ? 'text-[11px] font-semibold text-slate-600'
-                                          : 'text-xs font-semibold text-gray-700'
-                                      } truncate leading-tight`}
-                                    >
-                                      {entry.hasMultipleTags ? 'Day summary' : displayTagName}
-                                    </span>
-                                    <span className="text-slate-300 shrink-0" aria-hidden="true">
-                                      ·
-                                    </span>
-                                    <span className="text-[11px] font-semibold text-[#0284C7] whitespace-nowrap shrink-0">
-                                      {entry.children.length} entries
-                                    </span>
-                                    {entry.anyHearted && (
-                                      <Heart className="w-2.5 h-2.5 shrink-0 fill-rose-500 text-rose-500" />
-                                    )}
-                                  </div>
+                                  {(entry.highlightedDescription || entry.compactDescription) && (
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {entry.highlightedDescription ? (
+                                        <span className="inline-block px-1.5 py-0.5 rounded-md bg-[#FAF7C2] text-slate-800 text-[11px] font-semibold truncate leading-tight">
+                                          {entry.highlightedDescription}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`${
+                                            isPastDate
+                                              ? 'text-[11px] font-medium text-slate-600'
+                                              : 'text-xs font-semibold text-gray-700'
+                                          } truncate leading-tight`}
+                                        >
+                                          {entry.compactDescription}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                   <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                                     <span
                                       className={`${
@@ -3563,9 +3831,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                         ? formatPeso(0)
                                         : `${entry.type === 'inflow' ? '+' : '-'}${formatPeso(entry.sumAmount)}`}
                                     </span>
-                                    {entry.descriptionPreview && (
+                                    {entry.highlightedDescription && entry.compactDescription && (
                                       <span className="text-[10.5px] font-medium text-slate-500 truncate">
-                                        · {entry.descriptionPreview}
+                                        · {entry.compactDescription}
                                       </span>
                                     )}
                                   </div>

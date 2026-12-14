@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Layers } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   addMonths,
   getCurrentMonthKey,
@@ -13,14 +13,12 @@ import {
 interface MonthNavigatorProps {
   viewedMonth: string;
   isAllTime: boolean;
-  onToggleAllTime: (val: boolean) => void;
   onSelectMonth: (ym: string) => void;
 }
 
 export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
   viewedMonth,
   isAllTime,
-  onToggleAllTime,
   onSelectMonth,
 }) => {
   const { year, month } = parseMonthKey(viewedMonth);
@@ -29,6 +27,10 @@ export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
   useEffect(() => {
     setYearInput(String(year));
   }, [year]);
+
+  if (isAllTime) {
+    return null;
+  }
 
   const handleYearBlurOrSubmit = () => {
     const num = Number(yearInput);
@@ -43,41 +45,9 @@ export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
 
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Segmented Liquid Glass Timeline Toggle with Liquid Lens */}
-        <div
-          className="inline-flex p-1 rounded-[18px] lg-segment-track"
-          role="group"
-          aria-label="Timeline view mode"
-        >
-          <button
-            type="button"
-            onClick={() => onToggleAllTime(false)}
-            className={`px-4 py-2 text-xs font-semibold rounded-[14px] transition-all min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer ${
-              !isAllTime
-                ? 'lg-lens text-[#31b5ff]'
-                : 'text-[#808796] hover:text-[#525866]'
-            }`}
-          >
-            Month view
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleAllTime(true)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-[14px] transition-all min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer ${
-              isAllTime
-                ? 'lg-lens text-[#31b5ff]'
-                : 'text-[#808796] hover:text-[#525866]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-[#31b5ff]" />
-            All-time continuous
-          </button>
-        </div>
-
-        {/* Right: Today Shortcut + Month / Year Liquid Glass Selector */}
-        {!isAllTime && (
-          <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+      <div className="flex flex-wrap items-center justify-end gap-2.5">
+        {/* Today Shortcut + Month / Year Liquid Glass Selector */}
+        <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
             {viewedMonth !== currentMonthKey && (
               <button
                 type="button"
@@ -143,7 +113,6 @@ export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
               </button>
             </div>
           </div>
-        )}
       </div>
     </section>
   );
