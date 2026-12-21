@@ -10,6 +10,7 @@ import {
   LedgerState,
   LowestBalanceInfo,
   SalaryConfig,
+  SellBusinessRecord,
   Transaction,
   TransactionSourceKind,
   TransactionStatus,
@@ -48,6 +49,7 @@ import {
 import { deleteSalaryRule, syncSalaryTransactions } from './utils/salarySync';
 import { deleteAutomationRule, syncAutomationTransactions } from './utils/automationSync';
 import { syncBusinessLoans } from './utils/businessLoanSync';
+import { syncSellBusinesses } from './utils/sellBusinessSync';
 import { syncCalendarTransactions } from './utils/calendarSync';
 import { autoAssignLedgerTransactions } from './utils/autoAssign';
 import {
@@ -95,7 +97,13 @@ function loadAndHydrateOfflineLedger(): LedgerState {
     (synced.financeTransactions ?? []).some((ft) => Boolean(ft.businessLoanId))
       ? syncBusinessLoans(synced, currentToday)
       : synced;
-  const cardSynced = syncCardCashflowReflections(businessSynced, currentToday);
+  const sellSynced =
+    (businessSynced.sellBusinesses?.length ?? 0) > 0 ||
+    businessSynced.transactions.some((t) => Boolean(t.sellBusinessId)) ||
+    (businessSynced.financeTransactions ?? []).some((ft) => Boolean(ft.sellBusinessId))
+      ? syncSellBusinesses(businessSynced, currentToday)
+      : businessSynced;
+  const cardSynced = syncCardCashflowReflections(sellSynced, currentToday);
   const calendarSynced =
     (cardSynced.calendarEvents?.length ?? 0) > 0 ||
     cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
@@ -270,7 +278,13 @@ function UserLedgerWorkspace() {
       (synced.financeTransactions ?? []).some((ft) => Boolean(ft.businessLoanId))
         ? syncBusinessLoans(synced, currentToday)
         : synced;
-    const cardSynced = syncCardCashflowReflections(businessSynced, currentToday);
+    const sellSynced =
+      (businessSynced.sellBusinesses?.length ?? 0) > 0 ||
+      businessSynced.transactions.some((t) => Boolean(t.sellBusinessId)) ||
+      (businessSynced.financeTransactions ?? []).some((ft) => Boolean(ft.sellBusinessId))
+        ? syncSellBusinesses(businessSynced, currentToday)
+        : businessSynced;
+    const cardSynced = syncCardCashflowReflections(sellSynced, currentToday);
     const calendarSynced =
       (cardSynced.calendarEvents?.length ?? 0) > 0 ||
       cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
@@ -1468,9 +1482,13 @@ function UserLedgerWorkspace() {
         apps: nextApps,
         cards: nextCards,
       };
-      return (nextState.businessLoans?.length ?? 0) > 0
-        ? syncBusinessLoans(nextState, currentTodayKey)
-        : nextState;
+      const afterLoans =
+        (nextState.businessLoans?.length ?? 0) > 0
+          ? syncBusinessLoans(nextState, currentTodayKey)
+          : nextState;
+      return (afterLoans.sellBusinesses?.length ?? 0) > 0
+        ? syncSellBusinesses(afterLoans, currentTodayKey)
+        : afterLoans;
     });
   };
 
@@ -1504,9 +1522,13 @@ function UserLedgerWorkspace() {
             (!ft.pairedEntryId || !cardEntryIds.has(ft.pairedEntryId))
         ),
       };
-      return (nextState.businessLoans?.length ?? 0) > 0
-        ? syncBusinessLoans(nextState, currentTodayKey)
-        : nextState;
+      const afterLoans =
+        (nextState.businessLoans?.length ?? 0) > 0
+          ? syncBusinessLoans(nextState, currentTodayKey)
+          : nextState;
+      return (afterLoans.sellBusinesses?.length ?? 0) > 0
+        ? syncSellBusinesses(afterLoans, currentTodayKey)
+        : afterLoans;
     });
   };
 
@@ -1548,6 +1570,37 @@ function UserLedgerWorkspace() {
         {
           ...prev,
           businessLoans: (prev.businessLoans ?? []).filter((item) => item.id !== loanId),
+        },
+        currentTodayKey
+      )
+    );
+  };
+
+  const handleSaveSellBusiness = (business: SellBusinessRecord) => {
+    const currentTodayKey = getTodayDateKey();
+    commitStateChange((prev) => {
+      const currentList = prev.sellBusinesses ?? [];
+      const exists = currentList.some((item) => item.id === business.id);
+      const nextList = exists
+        ? currentList.map((item) => (item.id === business.id ? business : item))
+        : [...currentList, business];
+      return syncSellBusinesses(
+        {
+          ...prev,
+          sellBusinesses: nextList,
+        },
+        currentTodayKey
+      );
+    });
+  };
+
+  const handleDeleteSellBusiness = (businessId: string) => {
+    const currentTodayKey = getTodayDateKey();
+    commitStateChange((prev) =>
+      syncSellBusinesses(
+        {
+          ...prev,
+          sellBusinesses: (prev.sellBusinesses ?? []).filter((item) => item.id !== businessId),
         },
         currentTodayKey
       )
@@ -3197,6 +3250,8 @@ function UserLedgerWorkspace() {
               onToggleBusinessLoanEnabled={handleToggleBusinessLoanEnabled}
               onSaveBusinessLoan={handleSaveBusinessLoan}
               onDeleteBusinessLoan={handleDeleteBusinessLoan}
+              onSaveSellBusiness={handleSaveSellBusiness}
+              onDeleteSellBusiness={handleDeleteSellBusiness}
               onSaveFriend={handleSaveFriend}
               onSaveApp={handleSaveApp}
               onOpenCardsModal={(focusId = null) => {

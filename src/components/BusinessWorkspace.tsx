@@ -12,9 +12,12 @@ import {
   CreditCard,
   Edit2,
   LightbulbOff,
+  Maximize2,
+  Minimize2,
   Percent,
   Plus,
   Sparkles,
+  Store,
   Trash2,
   UserPlus,
   Wallet,
@@ -24,12 +27,14 @@ import {
   BusinessLoanFundingKind,
   BusinessLoanRecord,
   LedgerState,
+  SellBusinessRecord,
   UserApp,
   UserCard,
   UserFriend,
 } from '../types/ledger';
 import {
   MiniCardArtwork,
+  computeIsolatedCreditCardMetrics,
   computeRealTimeCreditCardAvailable,
   computeRealTimeDebtAppAvailable,
   formatOrdinalDay,
@@ -40,6 +45,7 @@ import {
 } from '../utils/businessLoanSync';
 import { formatPeso, parseNumericInput } from '../utils/currency';
 import { isValidDateKey } from '../utils/date';
+import { computeBusinessOnlyDebt } from '../utils/financeDebt';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
@@ -47,6 +53,27 @@ import { UserAppLogo } from '../utils/phAppsCatalog';
 import { AppAccountModal } from './AppAccountModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FriendModal } from './FriendModal';
+import { SellBusinessSection } from './SellBusinessSection';
+
+const BUSINESS_MINIMIZED_STORAGE_KEY = 'pesoledger_business_minimized_v1';
+const LOAN_BUSINESS_MINIMIZE_KEY = 'loan_business';
+
+function loadMinimizedBusinessMap(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(BUSINESS_MINIMIZED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const clean: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'boolean') clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
 
 interface BusinessWorkspaceProps {
   state: LedgerState;
@@ -55,6 +82,8 @@ interface BusinessWorkspaceProps {
   onToggleBusinessLoanEnabled: (enabled: boolean) => void;
   onSaveBusinessLoan: (loan: BusinessLoanRecord) => void;
   onDeleteBusinessLoan: (loanId: string) => void;
+  onSaveSellBusiness: (business: SellBusinessRecord) => void;
+  onDeleteSellBusiness: (businessId: string) => void;
   onSaveFriend: (friend: UserFriend) => void;
   onSaveApp: (app: UserApp) => void;
   onOpenCardsModal: (focusCardId?: string | null) => void;
@@ -83,12 +112,15 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   onToggleBusinessLoanEnabled,
   onSaveBusinessLoan,
   onDeleteBusinessLoan,
+  onSaveSellBusiness,
+  onDeleteSellBusiness,
   onSaveFriend,
   onSaveApp,
   onOpenCardsModal,
 }) => {
   const isEnabled = state.businessLoanEnabled !== false;
   const businessLoans = state.businessLoans ?? [];
+  const sellBusinesses = state.sellBusinesses ?? [];
   const friends = state.friends ?? [];
   const cards = state.cards ?? [];
   const apps = state.apps ?? [];
@@ -119,6 +151,49 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   const [debtAppModalOpen, setDebtAppModalOpen] = useState(false);
   // Delete confirmation
   const [pendingDeleteLoan, setPendingDeleteLoan] = useState<BusinessLoanRecord | null>(null);
+
+  // Per-business minimize/expand state (Loan Business + every Sell Business)
+  const [minimizedMap, setMinimizedMap] = useState<Record<string, boolean>>(() =>
+    loadMinimizedBusinessMap()
+  );
+  const toggleBusinessMinimized = (key: string) => {
+    setMinimizedMap((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem(BUSINESS_MINIMIZED_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
+  const isLoanBusinessMinimized = Boolean(minimizedMap[LOAN_BUSINESS_MINIMIZE_KEY]);
+
+  // Add new Sell Business modal state
+  const [addSellModalOpen, setAddSellModalOpen] = useState(false);
+  const [newSellName, setNewSellName] = useState('');
+  const [newSellError, setNewSellError] = useState<string | null>(null);
+
+  const handleCreateSellBusiness = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newSellName.trim();
+    if (!trimmed) {
+      setNewSellError('Enter a name for your Sell business.');
+      return;
+    }
+    const now = Date.now();
+    const record: SellBusinessRecord = {
+      id: createTransactionId(),
+      name: trimmed.slice(0, 120),
+      batches: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    onSaveSellBusiness(record);
+    setNewSellName('');
+    setNewSellError(null);
+    setAddSellModalOpen(false);
+  };
 
   // Compute live available credit across both Credit Cards and Loan/Debt Apps
   // When editing an existing loan, exclude that loan's own synced entries so available credit reflects true headroom
@@ -259,6 +334,38 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     };
   }, [businessLoans, cards, apps, todayKey]);
 
+  // Available Credit — exact same calculation as the Finance page
+  const totalAvailableCredit = useMemo(() => {
+    let total = 0;
+    for (const card of creditCards) {
+      const metrics = computeIsolatedCreditCardMetrics(
+        card,
+        financeTransactions,
+        todayKey,
+        transactions,
+        hiddenIds
+      );
+      total += metrics.availableCredit;
+    }
+    return roundPeso(total);
+  }, [creditCards, financeTransactions, todayKey, transactions, hiddenIds]);
+
+  // Business-only Total Debt (excludes all personal Finance transactions)
+  const businessDebtSummary = useMemo(
+    () =>
+      computeBusinessOnlyDebt({
+        businessLoans,
+        businessLoanEnabled: isEnabled,
+        cards,
+        apps,
+        transactions,
+        financeTransactions,
+        todayKey,
+        hiddenIds,
+      }),
+    [businessLoans, isEnabled, cards, apps, transactions, financeTransactions, todayKey, hiddenIds]
+  );
+
   const txStatusById = useMemo(() => {
     const map = new Map<string, 'confirmed' | 'pending' | 'missed'>();
     for (const tx of transactions) {
@@ -370,9 +477,130 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
       aria-label="Business workspace"
       className="w-full max-w-5xl mx-auto pb-8 space-y-5"
     >
-      {/* Main Liquid Glass Loan Business Sheet */}
+      {/* Pastel Butter Yellow Business Summary Sheet (Matches Finance Sheet Layout) */}
+      <section
+        aria-label="Business summary"
+        className="rounded-[28px] bg-gradient-to-br from-[#FFF9DB] via-[#FEF3BE] to-[#FCEBA4] border border-[#F2DC86] shadow-[0_12px_30px_-10px_rgba(161,122,12,0.14),0_2px_6px_-1px_rgba(161,122,12,0.06)] p-4 sm:p-5 space-y-3.5 sm:space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3 px-0.5">
+          <h1 className="font-editorial text-[24px] sm:text-[28px] leading-tight text-[#18181B]">
+            Business
+          </h1>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNewSellName('');
+              setNewSellError(null);
+              setAddSellModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 min-h-[38px] rounded-full bg-[#18181B] hover:bg-slate-800 text-white text-xs sm:text-[13px] font-semibold shadow-sm cursor-pointer transition-colors shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+            <span>Add Business · Sell</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch">
+          {/* Left Tile: Available Credit (Same as Finance Page) */}
+          <div className="home-sky-widget h-full rounded-[20px] px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left">
+            <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+              Available Credit
+            </span>
+
+            <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+              {formatPeso(totalAvailableCredit)}
+            </p>
+          </div>
+
+          {/* Right Tile: Total Debt (Business Only) */}
+          <div
+            aria-label="Business Total Debt"
+            className="h-full rounded-[20px] bg-[#FF0000] text-white px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] text-left"
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+                Total Debt
+              </span>
+              <span className="text-[10px] sm:text-[11px] font-medium text-white/80 truncate">
+                Business only
+              </span>
+            </div>
+
+            <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+              {formatPeso(businessDebtSummary.totalDebt)}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Liquid Glass Loan Business Sheet (Minimizable) */}
+      {isLoanBusinessMinimized ? (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => toggleBusinessMinimized(LOAN_BUSINESS_MINIMIZE_KEY)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleBusinessMinimized(LOAN_BUSINESS_MINIMIZE_KEY);
+            }
+          }}
+          aria-label="Expand Loan Business sheet"
+          className="w-full rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/80 transition-colors group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 transition-colors ${
+                isEnabled
+                  ? 'bg-[#E0F4FF] border-[#31b5ff]/35 text-[#0284C7]'
+                  : 'bg-slate-100 border-slate-200 text-slate-400'
+              }`}
+            >
+              <Briefcase className="w-5 h-5" strokeWidth={2} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 truncate">
+                  Loan Business
+                </h2>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    isEnabled ? 'text-[#0284C7]' : 'text-slate-400'
+                  }`}
+                >
+                  {isEnabled ? '· Synced' : '· Paused'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 truncate">
+                {portfolioSummary.loanCount}{' '}
+                {portfolioSummary.loanCount === 1 ? 'loan' : 'loans'} · Principal{' '}
+                {formatPeso(portfolioSummary.totalPrincipal)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <div className="text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                Est. Net Profit
+              </p>
+              <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-[#16A34A]">
+                +{formatPeso(portfolioSummary.totalExpectedProfit)}
+              </p>
+            </div>
+
+            <span
+              title="Expand Loan Business sheet"
+              className="w-9 h-9 rounded-xl bg-white/75 border border-slate-200/80 text-slate-500 group-hover:text-slate-900 flex items-center justify-center shrink-0 transition-colors"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </span>
+          </div>
+        </div>
+      ) : (
       <div className="rounded-[28px] lg-sheet lg-refract-edge overflow-hidden">
-        {/* Card Header with Top-Right Master Light Switch */}
+        {/* Card Header with Top-Right Master Light Switch + Minimize */}
         <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-white/65 flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div
@@ -386,9 +614,9 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900">
                   Loan Business
-                </h1>
+                </h2>
                 <span
                   className={`text-[11px] font-semibold tracking-tight ${
                     isEnabled ? 'text-[#0284C7]' : 'text-slate-400'
@@ -403,8 +631,8 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Standalone Master Toggle Switch */}
-          <div className="shrink-0 flex items-center">
+          {/* Standalone Master Toggle Switch + Minimize Button */}
+          <div className="shrink-0 flex items-center gap-2.5">
             <button
               type="button"
               role="switch"
@@ -434,6 +662,16 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                   }`}
                 />
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleBusinessMinimized(LOAN_BUSINESS_MINIMIZE_KEY)}
+              title="Minimize Loan Business sheet"
+              aria-label="Minimize Loan Business"
+              className="w-10 h-10 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Minimize2 className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -1261,6 +1499,120 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
           )}
         </div>
       </div>
+      )}
+
+      {/* Sell Business Sheets (Each Minimizable) */}
+      {sellBusinesses.map((sellBiz) => (
+        <SellBusinessSection
+          key={sellBiz.id}
+          business={sellBiz}
+          creditCards={creditCards}
+          transactions={transactions}
+          financeTransactions={financeTransactions}
+          todayKey={todayKey}
+          hiddenIds={hiddenIds}
+          isMinimized={Boolean(minimizedMap[sellBiz.id])}
+          onToggleMinimize={() => toggleBusinessMinimized(sellBiz.id)}
+          onSaveBusiness={onSaveSellBusiness}
+          onDeleteBusiness={onDeleteSellBusiness}
+          onOpenCardsModal={onOpenCardsModal}
+        />
+      ))}
+
+      {/* Add New Sell Business Modal */}
+      <AnimatePresence>
+        {addSellModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setAddSellModalOpen(false)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.16 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Add Sell Business"
+              className="relative z-10 w-full max-w-md rounded-[26px] bg-white border border-slate-200/80 shadow-2xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+                    <Store className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      Add Business · Sell
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Create a new sell business to track batches and profit.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setAddSellModalOpen(false)}
+                  aria-label="Close Add Business window"
+                  className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateSellBusiness} className="p-5 space-y-4">
+                <div>
+                  <label
+                    htmlFor="sell-business-name-input"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Business Name
+                  </label>
+                  <input
+                    id="sell-business-name-input"
+                    type="text"
+                    autoFocus
+                    maxLength={120}
+                    placeholder="e.g., Scent Shop, Gadget Resell, Accessories Hub"
+                    value={newSellName}
+                    onChange={(e) => {
+                      setNewSellName(e.target.value);
+                      setNewSellError(null);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                    required
+                  />
+                  {newSellError && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">{newSellError}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddSellModalOpen(false)}
+                    className="px-4 min-h-[40px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-sm font-semibold cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 min-h-[40px] rounded-full lg-btn-primary text-sm font-semibold cursor-pointer"
+                  >
+                    Create Business
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Inline Quick Add Friend Modal */}
       <FriendModal

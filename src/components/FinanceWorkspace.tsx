@@ -36,6 +36,8 @@ import {
   getCardPreset,
 } from '../utils/cardManagement';
 import { formatPeso, parseNumericInput } from '../utils/currency';
+import { isMainCashflowTransactionPaid } from '../utils/cardPaidStatus';
+import { computeFinancePersonalDebt } from '../utils/financeDebt';
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
@@ -145,6 +147,7 @@ interface UnifiedHistoryRow {
   isLockedAutomation: boolean;
   isLoanInflow?: boolean;
   businessName?: string;
+  isPaidInMainCashflow?: boolean;
   createdAt: number;
 }
 
@@ -370,7 +373,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
             isFuture,
             isLockedAutomation: Boolean(tx.automationId),
             isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
-            ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+            ...(tx.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : tx.sellBusinessId
+                ? { businessName: 'Sell Business' }
+                : {}),
+            isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
             createdAt: tx.createdAt,
           });
         }
@@ -395,7 +403,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
             isAdjustment: ft.type === 'adjustment',
             isFuture: ft.date > todayKey,
             isLockedAutomation: false,
-            ...(ft.businessLoanId ? { businessName: 'Loan Business' } : {}),
+            ...(ft.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : ft.sellBusinessId
+                ? { businessName: 'Sell Business' }
+                : {}),
             createdAt: ft.createdAt,
           });
         }
@@ -439,7 +451,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
             isFuture,
             isLockedAutomation: Boolean(tx.automationId),
             isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
-            ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+            ...(tx.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : tx.sellBusinessId
+                ? { businessName: 'Sell Business' }
+                : {}),
+            isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
             createdAt: tx.createdAt,
           });
         }
@@ -490,7 +507,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
             isFuture,
             isLockedAutomation: false,
             isLoanInflow: Boolean(ft.isCashLoan && ft.delta >= 0),
-            ...(ft.businessLoanId ? { businessName: 'Loan Business' } : {}),
+            ...(ft.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : ft.sellBusinessId
+                ? { businessName: 'Sell Business' }
+                : {}),
             createdAt: ft.createdAt,
           });
         }
@@ -528,6 +549,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     visibleCashflowTxs,
     financeTransactions,
     todayKey,
+    hiddenIds,
     currentOnHandBalance,
     futureSavingsBalance,
   ]);
@@ -568,7 +590,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
           isFuture,
           isLockedAutomation: Boolean(tx.automationId),
           isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
-          ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(tx.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : tx.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
+          isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
           createdAt: tx.createdAt,
         };
       });
@@ -591,7 +618,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
           isAdjustment: ft.type === 'adjustment',
           isFuture: ft.date > todayKey,
           isLockedAutomation: false,
-          ...(ft.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(ft.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : ft.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
           createdAt: ft.createdAt,
         });
       }
@@ -603,17 +634,25 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     });
 
     return rows;
-  }, [visibleCashflowTxs, financeTransactions, defaultSavingsBank, todayKey]);
+  }, [visibleCashflowTxs, financeTransactions, defaultSavingsBank, todayKey, hiddenIds]);
 
-  // Credit Card metrics strictly isolated inside Finance (zero main Cashflow reads or writes)
   const isolatedCreditMetricsMap = useMemo(() => {
     const map = new Map<string, IsolatedCreditCardMetrics>();
     for (const card of cards) {
       if (card.kind !== 'credit') continue;
-      map.set(card.id, computeIsolatedCreditCardMetrics(card, financeTransactions, todayKey));
+      map.set(
+        card.id,
+        computeIsolatedCreditCardMetrics(
+          card,
+          financeTransactions,
+          todayKey,
+          state.transactions,
+          hiddenIds
+        )
+      );
     }
     return map;
-  }, [cards, financeTransactions, todayKey]);
+  }, [cards, financeTransactions, todayKey, state.transactions, hiddenIds]);
 
   // Top Liquidity Summary totals
   const liquiditySummary = useMemo(() => {
@@ -665,6 +704,20 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
     currentOnHandBalance,
     futureSavingsBalance,
   ]);
+
+  // Personal Total Debt inside Finance: Cards + Friends + Loan Apps only (excludes Business)
+  const personalDebtSummary = useMemo(
+    () =>
+      computeFinancePersonalDebt({
+        cards,
+        apps,
+        transactions: state.transactions,
+        financeTransactions,
+        todayKey,
+        hiddenIds,
+      }),
+    [cards, apps, state.transactions, financeTransactions, todayKey, hiddenIds]
+  );
 
   // Resolve currently focused Bank or Card
   const focusedBank =
@@ -908,7 +961,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
           isFuture: tx.date > todayKey,
           isLockedAutomation: Boolean(tx.automationId),
           isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
-          ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(tx.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : tx.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
           createdAt: tx.createdAt,
         }))
         .sort((a, b) => (a.date !== b.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt));
@@ -1612,83 +1669,105 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 rounded-3xl border border-slate-200/80 bg-white/90 backdrop-blur-md shadow-[0_6px_22px_rgba(15,23,42,0.04)] overflow-hidden">
-                      {focusedHistoryRows.map((row) => (
-                        <div
-                          key={`${row.origin}-${row.id}`}
-                          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                                row.isAdjustment
-                                  ? 'bg-slate-100 text-slate-600'
-                                  : row.isCreditLike
-                                    ? 'bg-[#E0F4FF] text-[#0284C7]'
-                                    : 'bg-red-50 text-[#ff0000]'
-                              }`}
-                            >
-                              {row.isAdjustment ? (
-                                <SlidersHorizontal className="w-4 h-4" />
-                              ) : row.isCreditLike ? (
-                                <ArrowDownLeft className="w-4 h-4" />
-                              ) : (
-                                <ArrowUpRight className="w-4 h-4" />
-                              )}
-                            </span>
+                      {focusedHistoryRows.map((row) => {
+                        const showGreenPaid = Boolean(focusedCard && row.isPaidInMainCashflow);
+                        return (
+                          <div
+                            key={`${row.origin}-${row.id}`}
+                            className={`px-4 py-3.5 flex items-center justify-between gap-3 transition-colors ${
+                              showGreenPaid
+                                ? 'bg-emerald-50/90 hover:bg-emerald-100/60'
+                                : 'hover:bg-slate-50/70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                  showGreenPaid
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : row.isAdjustment
+                                      ? 'bg-slate-100 text-slate-600'
+                                      : row.isCreditLike
+                                        ? 'bg-[#E0F4FF] text-[#0284C7]'
+                                        : 'bg-red-50 text-[#ff0000]'
+                                }`}
+                              >
+                                {row.isAdjustment ? (
+                                  <SlidersHorizontal className="w-4 h-4" />
+                                ) : row.isCreditLike ? (
+                                  <ArrowDownLeft className="w-4 h-4" />
+                                ) : (
+                                  <ArrowUpRight className="w-4 h-4" />
+                                )}
+                              </span>
 
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
-                                  {row.description}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+                                    {row.description}
+                                  </p>
+                                  {showGreenPaid && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border bg-emerald-100 border-emerald-300/90 text-emerald-700 text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
+                                      title="Already paid in main Cashflow"
+                                    >
+                                      <Check className="w-2.5 h-2.5 shrink-0" strokeWidth={3} />
+                                      <span>Paid</span>
+                                    </span>
+                                  )}
+                                  {row.isLoanInflow && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-md border bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce] text-[9.5px] font-bold leading-none shrink-0 select-none"
+                                      title="Loan inflow"
+                                    >
+                                      loan
+                                    </span>
+                                  )}
+                                  {row.businessName && (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-md border bg-[#FFF3B0] border-[#EED268] text-[#6B4E00] text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
+                                      title={row.businessName}
+                                    >
+                                      {row.businessName}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {formatShortDueDate(row.date)} · {row.subtitle}
                                 </p>
-                                {row.isLoanInflow && (
-                                  <span
-                                    className="px-1.5 py-0.5 rounded-md border bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce] text-[9.5px] font-bold leading-none shrink-0 select-none"
-                                    title="Loan inflow"
-                                  >
-                                    loan
-                                  </span>
-                                )}
-                                {row.businessName && (
-                                  <span
-                                    className="px-1.5 py-0.5 rounded-md border bg-[#FFF3B0] border-[#EED268] text-[#6B4E00] text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
-                                    title={row.businessName}
-                                  >
-                                    {row.businessName}
-                                  </span>
-                                )}
                               </div>
-                              <p className="text-[11px] text-slate-500 truncate">
-                                {formatShortDueDate(row.date)} · {row.subtitle}
-                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`font-mono tabular-nums text-xs sm:text-sm font-bold ${
+                                  showGreenPaid
+                                    ? 'text-emerald-700'
+                                    : row.isCreditLike
+                                      ? 'text-[#0284C7]'
+                                      : 'text-[#ff0000]'
+                                }`}
+                              >
+                                {row.isCreditLike ? '+' : '−'}
+                                {formatPeso(Math.abs(row.signedDelta))}
+                              </span>
+
+                              {!row.isLockedAutomation && (
+                                <button
+                                  type="button"
+                                  aria-label={`Delete ${row.description}`}
+                                  onClick={() =>
+                                    setPendingDeleteItem({ row, accountName: focusedAccountName })
+                                  }
+                                  className="w-8 h-8 rounded-lg text-slate-300 hover:text-[#ff0000] hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={`font-mono tabular-nums text-xs sm:text-sm font-bold ${
-                                row.isCreditLike ? 'text-[#0284C7]' : 'text-[#ff0000]'
-                              }`}
-                            >
-                              {row.isCreditLike ? '+' : '−'}
-                              {formatPeso(Math.abs(row.signedDelta))}
-                            </span>
-
-                            {!row.isLockedAutomation && (
-                              <button
-                                type="button"
-                                aria-label={`Delete ${row.description}`}
-                                onClick={() =>
-                                  setPendingDeleteItem({ row, accountName: focusedAccountName })
-                                }
-                                className="w-8 h-8 rounded-lg text-slate-300 hover:text-[#ff0000] hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1773,6 +1852,35 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                   <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
                     {formatPeso(liquiditySummary.totalAvailableCredit)}
                   </p>
+                </div>
+
+                {/* Bottom Full-Width Tile: Total Debt (Cards + Friends + Loan Apps only, excluding Business) */}
+                <div
+                  aria-label="Total Debt"
+                  className="col-span-2 rounded-[20px] bg-[#FF0000] text-white px-4 sm:px-5 py-3.5 sm:py-4 min-h-[92px] sm:min-h-[104px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] text-left"
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+                      Total Debt
+                    </span>
+                    <span className="text-[10.5px] sm:text-[11px] font-medium text-white/80 truncate">
+                      Cards · Friends · Loan Apps
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <p className="tabular-nums text-[20px] sm:text-[26px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+                      {formatPeso(personalDebtSummary.totalDebt)}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/85 tabular-nums">
+                      <span>Cards {formatPeso(personalDebtSummary.cardsDebt)}</span>
+                      <span aria-hidden="true" className="text-white/50">·</span>
+                      <span>Friends {formatPeso(personalDebtSummary.friendsDebt)}</span>
+                      <span aria-hidden="true" className="text-white/50">·</span>
+                      <span>Apps {formatPeso(personalDebtSummary.loanAppsDebt)}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>

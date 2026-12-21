@@ -32,6 +32,11 @@ import {
   formatOrdinalDay,
 } from '../utils/cardManagement';
 import { formatPeso, parseNumericInput } from '../utils/currency';
+import {
+  buildMainCashflowIndex,
+  findLinkedMainCashflowTransaction,
+  isFinanceEntryPaidInMainCashflow,
+} from '../utils/cardPaidStatus';
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
@@ -211,6 +216,10 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   }, [composerMode, editingEntryId]);
 
   const bankById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
+  const mainCashflowIndex = useMemo(
+    () => buildMainCashflowIndex(cashflowTransactions),
+    [cashflowTransactions]
+  );
 
   // When editing an existing payment, keep its original bank selectable even if its current balance is 0
   const selectablePaymentBanks = useMemo<FundedBankOption[]>(() => {
@@ -1323,6 +1332,12 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
               const isPayment = entry.delta > 0;
               const isHidden = entry.hidden === true;
               const isSyncedToCashflow = Boolean(entry.linkedCashflowTxId);
+              const isPaidInMainCashflow = isFinanceEntryPaidInMainCashflow(
+                entry,
+                mainCashflowIndex,
+                todayKey,
+                hiddenIds
+              );
               const status = metrics.entryStatusMap.get(entry.id);
               const entryTag = !isPayment
                 ? resolveSelectedTag(entry.sourceKind, entry.sourceId, apps, categories, friends)
@@ -1330,8 +1345,9 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
               const sourceBank = entry.paymentSourceAppId
                 ? bankById.get(entry.paymentSourceAppId)
                 : undefined;
+              const linkedCashflowTx = findLinkedMainCashflowTransaction(entry, mainCashflowIndex);
               const entryDueDate = !isPayment
-                ? entry.dueDate ?? computeCreditCardChargeDueDate(card, entry.date)
+                ? linkedCashflowTx?.date ?? entry.dueDate ?? computeCreditCardChargeDueDate(card, entry.date)
                 : null;
 
               const title = isPayment
@@ -1341,30 +1357,38 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
               const statusLabel =
                 status === 'hidden'
                   ? 'Hidden'
-                  : status === 'payment'
-                    ? 'Payment'
-                    : status === 'billed'
-                      ? 'Bills'
-                      : status === 'paid'
-                        ? 'Paid'
-                        : 'Unbilled';
+                  : isPaidInMainCashflow && !isPayment
+                    ? 'Paid'
+                    : status === 'payment'
+                      ? 'Payment'
+                      : status === 'billed'
+                        ? 'Bills'
+                        : status === 'paid'
+                          ? 'Paid'
+                          : 'Unbilled';
 
               const statusColorClass =
                 status === 'hidden'
                   ? 'text-slate-400'
-                  : status === 'payment'
-                    ? 'text-[#0284C7]'
-                    : status === 'billed'
-                      ? 'text-[#ff0000]'
-                      : status === 'paid'
-                        ? 'text-emerald-600'
-                        : 'text-slate-500';
+                  : isPaidInMainCashflow
+                    ? 'text-emerald-700'
+                    : status === 'payment'
+                      ? 'text-[#0284C7]'
+                      : status === 'billed'
+                        ? 'text-[#ff0000]'
+                        : status === 'paid'
+                          ? 'text-emerald-600'
+                          : 'text-slate-500';
 
               return (
                 <div
                   key={entry.id}
-                  className={`px-4 py-3.5 space-y-2 hover:bg-slate-50/70 transition-colors ${
-                    isHidden ? 'opacity-50' : ''
+                  className={`px-4 py-3.5 space-y-2 transition-colors ${
+                    isHidden
+                      ? 'opacity-50 hover:bg-slate-50/70'
+                      : isPaidInMainCashflow
+                        ? 'bg-emerald-50/90 hover:bg-emerald-100/60'
+                        : 'hover:bg-slate-50/70'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -1384,9 +1408,11 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                       ) : (
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                            isPayment
-                              ? 'bg-[#E0F4FF] text-[#0284C7]'
-                              : 'bg-red-50 text-[#ff0000]'
+                            isPaidInMainCashflow
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : isPayment
+                                ? 'bg-[#E0F4FF] text-[#0284C7]'
+                                : 'bg-red-50 text-[#ff0000]'
                           }`}
                         >
                           {isPayment ? (
@@ -1406,6 +1432,15 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                           >
                             {title}
                           </p>
+                          {isPaidInMainCashflow && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border bg-emerald-100 border-emerald-300/90 text-emerald-700 text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
+                              title="Already paid in main Cashflow"
+                            >
+                              <Check className="w-2.5 h-2.5 shrink-0" strokeWidth={3} />
+                              <span>Paid</span>
+                            </span>
+                          )}
                           {!isPayment && entry.isCashLoan && (
                             <span
                               className={`px-1.5 py-0.5 rounded-md border ${
@@ -1418,16 +1453,16 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                               loan
                             </span>
                           )}
-                          {!isPayment && entry.businessLoanId && (
+                          {!isPayment && (entry.businessLoanId || entry.sellBusinessId) && (
                             <span
                               className={`px-1.5 py-0.5 rounded-md border ${
                                 isHidden
                                   ? 'bg-slate-200/80 border-slate-300 text-slate-500'
                                   : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
                               } text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                              title="Loan Business"
+                              title={entry.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                             >
-                              Loan Business
+                              {entry.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                             </span>
                           )}
                         </div>
@@ -1500,9 +1535,11 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                         className={`mr-1 font-mono tabular-nums text-xs sm:text-sm font-bold ${
                           isHidden
                             ? 'text-slate-400 line-through'
-                            : isPayment
-                              ? 'text-[#0284C7]'
-                              : 'text-[#ff0000]'
+                            : isPaidInMainCashflow
+                              ? 'text-emerald-700'
+                              : isPayment
+                                ? 'text-[#0284C7]'
+                                : 'text-[#ff0000]'
                         }`}
                       >
                         {isPayment ? '+' : '−'}

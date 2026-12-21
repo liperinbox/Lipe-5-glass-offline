@@ -8,6 +8,11 @@ import {
   UserApp,
   UserCard,
 } from '../types/ledger';
+import {
+  buildMainCashflowIndex,
+  findLinkedMainCashflowTransaction,
+  isMainCashflowTransactionPaid,
+} from './cardPaidStatus';
 import { addMonths, getDaysInMonth, isValidDateKey, parseMonthKey } from './date';
 import { createTransactionId } from './parser';
 
@@ -473,7 +478,9 @@ export function computeCreditCardMetrics(
 
     if (tx.cardId === card.id) {
       if (tx.type === 'outflow') {
-        charges.push(tx);
+        if (!isMainCashflowTransactionPaid(tx, safeToday, hiddenIds)) {
+          charges.push(tx);
+        }
       } else {
         // Direct refund/inflow on credit card reduces unpaid charges
         totalCreditsAndPayments += tx.amount;
@@ -573,7 +580,9 @@ export interface IsolatedCreditCardMetrics {
 export function computeIsolatedCreditCardMetrics(
   card: UserCard,
   financeTransactions: FinanceBankTransaction[],
-  todayKey: string
+  todayKey: string,
+  cashflowTransactions?: Transaction[],
+  hiddenIds?: Set<string>
 ): IsolatedCreditCardMetrics {
   const safeToday = isValidDateKey(todayKey) ? todayKey : '2026-01-01';
   const todayMonth = safeToday.slice(0, 7);
@@ -629,9 +638,20 @@ export function computeIsolatedCreditCardMetrics(
     }
   }
 
+  const mainCashflowIndex = cashflowTransactions
+    ? buildMainCashflowIndex(cashflowTransactions)
+    : null;
+
+  const resolveChargeDueDate = (ch: FinanceBankTransaction): string => {
+    const linkedTx = mainCashflowIndex
+      ? findLinkedMainCashflowTransaction(ch, mainCashflowIndex)
+      : undefined;
+    return linkedTx?.date ?? ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
+  };
+
   charges.sort((a, b) => {
-    const aDue = a.dueDate ?? computeCreditCardChargeDueDate(card, a.date);
-    const bDue = b.dueDate ?? computeCreditCardChargeDueDate(card, b.date);
+    const aDue = resolveChargeDueDate(a);
+    const bDue = resolveChargeDueDate(b);
     if (aDue !== bDue) return aDue < bDue ? -1 : 1;
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
@@ -644,6 +664,14 @@ export function computeIsolatedCreditCardMetrics(
   let unbilledCycleBalance = 0;
 
   for (const ch of charges) {
+    const linkedTx = mainCashflowIndex
+      ? findLinkedMainCashflowTransaction(ch, mainCashflowIndex)
+      : undefined;
+    if (isMainCashflowTransactionPaid(linkedTx, safeToday, hiddenIds)) {
+      entryStatusMap.set(ch.id, 'paid');
+      continue;
+    }
+
     const chargeAmt = Math.abs(ch.delta);
     let remainingCharge = chargeAmt;
     if (remainingPaymentPool > 0) {
@@ -657,8 +685,9 @@ export function computeIsolatedCreditCardMetrics(
       continue;
     }
 
-    const effectiveDueDate = ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
-    const isBilled = ch.dueDate
+    const effectiveDueDate = linkedTx?.date ?? ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
+    const hasExplicitDueDate = Boolean(linkedTx?.date ?? ch.dueDate);
+    const isBilled = hasExplicitDueDate
       ? effectiveDueDate <= latestStmtDueDateKey
       : ch.date <= cycleCutoffDateKey;
 
@@ -724,7 +753,13 @@ export function computeRealTimeCreditCardAvailable(
   todayKey: string,
   hiddenIds?: Set<string>
 ): RealTimeCreditAvailability {
-  const financeMetrics = computeIsolatedCreditCardMetrics(card, financeTransactions, todayKey);
+  const financeMetrics = computeIsolatedCreditCardMetrics(
+    card,
+    financeTransactions,
+    todayKey,
+    transactions,
+    hiddenIds
+  );
   const cashflowMetrics = computeCreditCardMetrics(card, transactions, todayKey, hiddenIds);
   const creditLimit = financeMetrics.creditLimit;
   const unpaidCharges = roundPeso(financeMetrics.unpaidCharges + cashflowMetrics.unpaidCharges);

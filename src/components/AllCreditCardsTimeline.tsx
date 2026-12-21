@@ -143,7 +143,11 @@ export const AllCreditCardsTimeline: React.FC<AllCreditCardsTimelineProps> = ({
           meta: dueMeta,
           amount: ft.amount,
           isCashLoan: ft.isCashLoan === true,
-          ...(ft.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(ft.sellBusinessId
+            ? { businessName: 'Sell Business' }
+            : ft.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : {}),
           isHidden: ft.hidden === true,
           createdAt: ft.createdAt,
         });
@@ -198,7 +202,11 @@ export const AllCreditCardsTimeline: React.FC<AllCreditCardsTimelineProps> = ({
         meta,
         amount: totalPrincipal,
         isCashLoan: first.isCashLoan === true,
-        ...(first.businessLoanId ? { businessName: 'Loan Business' } : {}),
+        ...(first.sellBusinessId
+          ? { businessName: 'Sell Business' }
+          : first.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : {}),
         isHidden: allHidden,
         createdAt: first.createdAt,
       });
@@ -230,7 +238,11 @@ export const AllCreditCardsTimeline: React.FC<AllCreditCardsTimelineProps> = ({
         meta,
         amount: ft.principalAmount ?? ft.amount,
         isCashLoan: ft.isCashLoan === true,
-        ...(ft.businessLoanId ? { businessName: 'Loan Business' } : {}),
+        ...(ft.sellBusinessId
+          ? { businessName: 'Sell Business' }
+          : ft.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : {}),
         isHidden: ft.hidden === true,
         createdAt: ft.createdAt,
       });

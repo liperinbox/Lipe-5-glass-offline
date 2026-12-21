@@ -106,7 +106,7 @@ export function syncCardCashflowReflections(
   const disabledCardCashflowIds = new Set<string>();
 
   for (const ft of finTxs) {
-    if (ft.businessLoanId) continue;
+    if (ft.businessLoanId || ft.sellBusinessId) continue;
     const card = creditCardMap.get(ft.bankAppId);
     if (!card) continue;
 
@@ -134,7 +134,7 @@ export function syncCardCashflowReflections(
   const baseTxs =
     disabledCardFinIds.size > 0
       ? prevTxs.filter((tx) => {
-          if (tx.businessLoanId) return true;
+          if (tx.businessLoanId || tx.sellBusinessId) return true;
           if (disabledCardCashflowIds.has(tx.id)) return false;
           if (tx.linkedFinanceTxId && disabledCardFinIds.has(tx.linkedFinanceTxId)) return false;
           return true;

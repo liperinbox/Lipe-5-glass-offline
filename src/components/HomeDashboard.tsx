@@ -109,7 +109,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   userName,
   currentOnHandBalance,
   totalUnpaidDebt,
-  unpaidDebtCount,
+  unpaidDebtCount: _unpaidDebtCount,
   unpaidOutflows,
   lowestPoint = null,
   apps,
@@ -178,7 +178,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         };
       }
 
-      const metrics = computeIsolatedCreditCardMetrics(card, financeTxs, todayKey);
+      const metrics = computeIsolatedCreditCardMetrics(
+        card,
+        financeTxs,
+        todayKey,
+        ledgerState?.transactions,
+        effectiveHidden
+      );
       return {
         card,
         usedAmount: metrics.unpaidCharges,
@@ -388,17 +394,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <p className="tabular-nums text-[19px] sm:text-[26px] font-semibold tracking-[-0.02em] text-white text-center leading-tight truncate w-full">
               {formatPeso(totalUnpaidDebt)}
             </p>
-            {unpaidDebtCount > 0 ? (
-              <span className="text-[11px] sm:text-xs text-white/85 text-center w-full truncate">
-                {unpaidDebtCount} {unpaidDebtCount === 1 ? 'entry' : 'entries'}
-                {futureLowestPoint && futureLowestPoint.balance < 0
-                  ? (() => {
-                      const lowestDate = formatShortDueDate(futureLowestPoint.date, false);
-                      return ` · Deficit ${formatPeso(futureLowestPoint.balance)}${
-                        lowestDate ? ` (${lowestDate})` : ''
-                      }`;
-                    })()
-                  : ''}
+            {futureLowestPoint && futureLowestPoint.balance < 0 ? (
+              <span className="text-[11px] sm:text-xs text-white/85 text-center w-full truncate tabular-nums">
+                {(() => {
+                  const lowestDate = formatShortDueDate(futureLowestPoint.date, false);
+                  return `${formatPeso(futureLowestPoint.balance)}${
+                    lowestDate ? ` (${lowestDate})` : ''
+                  }`;
+                })()}
               </span>
             ) : (
               <span className="h-1" aria-hidden="true" />

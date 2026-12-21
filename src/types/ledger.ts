@@ -65,6 +65,10 @@ export interface Transaction {
   businessLoanId?: string;
   /** Distinguishes borrower repayment inflow vs credit card/app repayment outflow for a Business Loan */
   businessLoanRole?: 'borrower_inflow' | 'card_outflow';
+  /** Optional Sell Business ID linking synced Cashflow credit card charge outflows to a Sell Business */
+  sellBusinessId?: string;
+  /** Optional Sell Business Batch ID linking a synced Cashflow outflow to a specific Buy Items batch */
+  sellBatchId?: string;
   /** Optional CalendarEvent ID linking a synced Cashflow entry to a user Calendar event */
   calendarEventId?: string;
 }
@@ -178,6 +182,10 @@ export interface FinanceBankTransaction {
   principalAmount?: number;
   /** Optional Business Loan ID linking this Credit Card charge to a Loan Business record */
   businessLoanId?: string;
+  /** Optional Sell Business ID linking this Credit Card charge to a Sell Business record */
+  sellBusinessId?: string;
+  /** Optional Sell Business Batch ID linking this Credit Card charge to a specific Buy Items batch */
+  sellBatchId?: string;
   /** True when a Credit Card transaction is a Cash Loan (borrowed cash deposited to Cashflow / Savings Bank) */
   isCashLoan?: boolean;
   /** Optional Savings Bank UserApp ID where Cash Loan proceeds are stored */
@@ -255,6 +263,58 @@ export interface BusinessLoanRecord {
   profitInterestPct: number;
   /** Number of monthly installment terms (default 1) */
   terms: number;
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export type SellItemLogoId =
+  | 'perfume'
+  | 'phone'
+  | 'accessories'
+  | 'watch'
+  | 'bag'
+  | 'shoes'
+  | 'clothing'
+  | 'cosmetics'
+  | 'electronics'
+  | 'headphones'
+  | 'food'
+  | 'coffee'
+  | 'home'
+  | 'box';
+
+export interface SellBusinessItem {
+  id: string;
+  name: string;
+  logoId: SellItemLogoId;
+  /** Integer >= 1 */
+  quantity: number;
+  /** Unit retail/purchase cost in PHP (>= 0) */
+  retailPrice: number;
+  /** Unit selling price in PHP (>= 0) */
+  sellingPrice: number;
+}
+
+export interface SellBusinessBatch {
+  id: string;
+  /** Sequential batch number (1, 2, 3...) within its Sell Business */
+  batchNumber: number;
+  /** YYYY-MM-DD purchase date used to calculate credit card billing cycle due date */
+  purchaseDate: string;
+  /** Credit Card UserCard ID charged for this batch */
+  cardId: string;
+  /** Shipping fee added to this batch's total credit card charge (>= 0) */
+  shippingFee: number;
+  /** One or more items bought in this single batch transaction */
+  items: SellBusinessItem[];
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface SellBusinessRecord {
+  id: string;
+  name: string;
+  batches: SellBusinessBatch[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -339,6 +399,8 @@ export interface LedgerState {
   businessLoanEnabled?: boolean;
   /** Saved Loan Business records managed in the Business workspace */
   businessLoans?: BusinessLoanRecord[];
+  /** Saved Sell Business records managed in the Business workspace */
+  sellBusinesses?: SellBusinessRecord[];
   /** Master light-switch toggle controlling whether Calendar events & Cashflow reflections are active (defaults true) */
   calendarEnabled?: boolean;
   /** User-created Calendar events across all dates */

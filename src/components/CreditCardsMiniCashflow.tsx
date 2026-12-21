@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, CreditCard, TableProperties } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, CreditCard, TableProperties } from 'lucide-react';
 import {
   FinanceBankTransaction,
   Transaction,
@@ -9,6 +9,12 @@ import {
   MiniCardArtwork,
   computeCreditCardChargeDueDate,
 } from '../utils/cardManagement';
+import {
+  buildMainCashflowIndex,
+  findLinkedMainCashflowTransaction,
+  isFinanceEntryPaidInMainCashflow,
+  isMainCashflowTransactionPaid,
+} from '../utils/cardPaidStatus';
 import { formatPeso } from '../utils/currency';
 import { formatMonthLabel } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
@@ -31,6 +37,7 @@ interface CreditFlowEvent {
   amount: number;
   isCashLoan: boolean;
   businessName?: string;
+  isPaidInMainCashflow?: boolean;
   isHidden: boolean;
   createdAt: number;
 }
@@ -97,6 +104,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
   //                 (restores available credit until debt reaches ₱0 and full credit limit returns)
   const allEvents = useMemo<CreditFlowEvent[]>(() => {
     const events: CreditFlowEvent[] = [];
+    const mainCashflowIndex = buildMainCashflowIndex(cashflowTransactions);
 
     // -------------------------------------------------------------------------
     // 1. FINANCE-ORIGINATED CREDIT CARD ENTRIES (per-card FIFO payment matching)
@@ -139,6 +147,12 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
             delta: amt,
             amount: amt,
             isCashLoan: false,
+            isPaidInMainCashflow: isFinanceEntryPaidInMainCashflow(
+              ft,
+              mainCashflowIndex,
+              todayKey,
+              hiddenIds
+            ),
             isHidden: false,
             createdAt: ft.createdAt,
           });
@@ -164,15 +178,22 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
       let remainingPaid = totalPaidPool;
 
       for (const ch of visibleCharges) {
+        const linkedCashflowTx = findLinkedMainCashflowTransaction(ch, mainCashflowIndex);
+        const isPaidInMainCashflow = isMainCashflowTransactionPaid(
+          linkedCashflowTx,
+          todayKey,
+          hiddenIds
+        );
         const chargeAmt = roundPeso(Math.abs(ch.delta));
         let unpaidRemaining = chargeAmt;
-        if (remainingPaid > 0) {
+        if (!isPaidInMainCashflow && remainingPaid > 0) {
           const applied = Math.min(remainingPaid, unpaidRemaining);
           unpaidRemaining = roundPeso(unpaidRemaining - applied);
           remainingPaid = roundPeso(remainingPaid - applied);
         }
 
-        const resolvedDueDate = ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
+        const resolvedDueDate =
+          linkedCashflowTx?.date ?? ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
 
         // Emit projected Due Date Inflow for any unpaid balance (so available credit restores on due date)
         if (unpaidRemaining > 0) {
@@ -196,7 +217,12 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
             delta: unpaidRemaining,
             amount: unpaidRemaining,
             isCashLoan: ch.isCashLoan === true,
-            ...(ch.businessLoanId ? { businessName: 'Loan Business' } : {}),
+            ...(ch.businessLoanId
+              ? { businessName: 'Loan Business' }
+              : ch.sellBusinessId
+                ? { businessName: 'Sell Business' }
+                : {}),
+            isPaidInMainCashflow,
             isHidden: false,
             createdAt: ch.createdAt,
           });
@@ -243,7 +269,16 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
           delta: -totalOut,
           amount: totalOut,
           isCashLoan: first.isCashLoan === true,
-          ...(first.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(first.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : first.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
+          isPaidInMainCashflow:
+            sorted.length > 0 &&
+            sorted.every((item) =>
+              isFinanceEntryPaidInMainCashflow(item, mainCashflowIndex, todayKey, hiddenIds)
+            ),
           isHidden: false,
           createdAt: first.createdAt,
         });
@@ -275,7 +310,17 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
           delta: -amt,
           amount: amt,
           isCashLoan: ch.isCashLoan === true,
-          ...(ch.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(ch.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : ch.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
+          isPaidInMainCashflow: isFinanceEntryPaidInMainCashflow(
+            ch,
+            mainCashflowIndex,
+            todayKey,
+            hiddenIds
+          ),
           isHidden: false,
           createdAt: ch.createdAt,
         });
@@ -339,6 +384,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
           delta: amt,
           amount: amt,
           isCashLoan: false,
+          isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
           isHidden: false,
           createdAt: tx.createdAt,
         });
@@ -357,6 +403,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
         isAuto: boolean;
         isLoan: boolean;
         businessName?: string;
+        isPaidInMainCashflow: boolean;
         createdAt: number;
       }>
     >();
@@ -399,7 +446,14 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
         delta: -totalDue,
         amount: totalDue,
         isCashLoan: true,
-        ...(dueTxs[0].businessLoanId ? { businessName: 'Loan Business' } : {}),
+        ...(dueTxs[0].businessLoanId
+          ? { businessName: 'Loan Business' }
+          : dueTxs[0].sellBusinessId
+            ? { businessName: 'Sell Business' }
+            : {}),
+        isPaidInMainCashflow:
+          dueTxs.length > 0 &&
+          dueTxs.every((due) => isMainCashflowTransactionPaid(due, todayKey, hiddenIds)),
         isHidden: false,
         createdAt: happeningTx?.createdAt ?? dueTxs[0].createdAt,
       });
@@ -413,7 +467,12 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
           amount: roundPeso(Math.abs(due.amount)),
           isAuto: Boolean(due.automationId),
           isLoan: Boolean(due.isLoan),
-          ...(due.businessLoanId ? { businessName: 'Loan Business' } : {}),
+          ...(due.businessLoanId
+            ? { businessName: 'Loan Business' }
+            : due.sellBusinessId
+              ? { businessName: 'Sell Business' }
+              : {}),
+          isPaidInMainCashflow: isMainCashflowTransactionPaid(due, todayKey, hiddenIds),
           createdAt: due.createdAt,
         });
       }
@@ -445,7 +504,12 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
         delta: -amt,
         amount: amt,
         isCashLoan: Boolean(tx.isLoan),
-        ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+        ...(tx.businessLoanId
+          ? { businessName: 'Loan Business' }
+          : tx.sellBusinessId
+            ? { businessName: 'Sell Business' }
+            : {}),
+        isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
         isHidden: false,
         createdAt: tx.createdAt,
       });
@@ -458,7 +522,12 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
         amount: amt,
         isAuto: Boolean(tx.automationId),
         isLoan: Boolean(tx.isLoan),
-        ...(tx.businessLoanId ? { businessName: 'Loan Business' } : {}),
+        ...(tx.businessLoanId
+          ? { businessName: 'Loan Business' }
+          : tx.sellBusinessId
+            ? { businessName: 'Sell Business' }
+            : {}),
+        isPaidInMainCashflow: isMainCashflowTransactionPaid(tx, todayKey, hiddenIds),
         createdAt: tx.createdAt,
       });
       cfDueCandidatesByCard.set(card.id, list);
@@ -500,6 +569,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
           amount: unpaid,
           isCashLoan: item.isLoan,
           ...(item.businessName ? { businessName: item.businessName } : {}),
+          isPaidInMainCashflow: item.isPaidInMainCashflow,
           isHidden: false,
           createdAt: item.createdAt,
         });
@@ -513,7 +583,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
       if (kindDiff !== 0) return kindDiff;
       return a.createdAt - b.createdAt;
     });
-  }, [financeTransactions, cashflowTransactions, creditCardMap, hiddenIds, mode]);
+  }, [financeTransactions, cashflowTransactions, creditCardMap, hiddenIds, mode, todayKey]);
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -824,6 +894,7 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
                 const isInflow = row.delta > 0;
                 const isOverLimit = row.runningAvailable < 0;
                 const canClickCard = mode === 'all' && Boolean(onSelectCard);
+                const showGreenPaid = mode === 'single' && row.isPaidInMainCashflow === true;
 
                 const rowContent = (
                   <>
@@ -858,6 +929,15 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
                           <p className="text-[11.5px] font-semibold text-slate-800 group-hover:text-[#0284C7] transition-colors truncate leading-tight">
                             {row.title}
                           </p>
+                          {showGreenPaid && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded border bg-emerald-100 border-emerald-300/90 text-emerald-700 text-[8.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
+                              title="Already paid in main Cashflow"
+                            >
+                              <Check className="w-2 h-2 shrink-0" strokeWidth={3} />
+                              <span>Paid</span>
+                            </span>
+                          )}
                           {row.isCashLoan && (
                             <span className="px-1 py-0.5 rounded border bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce] text-[8.5px] font-bold leading-none shrink-0 select-none">
                               loan
@@ -895,7 +975,11 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
                     <div className="text-right self-center">
                       <p
                         className={`font-mono tabular-nums text-[11.5px] font-bold whitespace-nowrap ${
-                          isInflow ? 'text-emerald-600' : 'text-[#ff0000]'
+                          showGreenPaid
+                            ? 'text-emerald-700'
+                            : isInflow
+                              ? 'text-emerald-600'
+                              : 'text-[#ff0000]'
                         }`}
                       >
                         {isInflow ? '+' : '−'}
@@ -952,11 +1036,13 @@ export const CreditCardsMiniCashflow: React.FC<CreditCardsMiniCashflowProps> = (
                     ) : (
                       <div
                         className={`group grid grid-cols-[62px_minmax(0,1fr)_82px_88px] sm:grid-cols-[72px_minmax(0,1fr)_96px_106px] gap-2 items-center px-3 py-2 transition-colors ${
-                          isOverLimit
-                            ? 'bg-rose-50/60'
-                            : row.isDebtFreePoint
-                              ? 'bg-emerald-50/40'
-                              : 'hover:bg-slate-50/70'
+                          showGreenPaid
+                            ? 'bg-emerald-50/90 hover:bg-emerald-100/60'
+                            : isOverLimit
+                              ? 'bg-rose-50/60'
+                              : row.isDebtFreePoint
+                                ? 'bg-emerald-50/40'
+                                : 'hover:bg-slate-50/70'
                         }`}
                       >
                         {rowContent}
@@ -1006,6 +1092,7 @@ export interface DebitMiniCashflowInputRow {
   isFuture: boolean;
   isLoanInflow?: boolean;
   businessName?: string;
+  isPaidInMainCashflow?: boolean;
   createdAt: number;
 }
 
@@ -1215,6 +1302,7 @@ export const DebitCardMiniCashflow: React.FC<DebitCardMiniCashflowProps> = ({
               {visibleRows.map((row, idx) => {
                 const isToday = row.date === todayKey;
                 const isPositive = row.signedDelta >= 0;
+                const showGreenPaid = row.isPaidInMainCashflow === true;
                 return (
                   <React.Fragment key={row.id}>
                     {idx === todayDividerIndex && (
@@ -1230,7 +1318,13 @@ export const DebitCardMiniCashflow: React.FC<DebitCardMiniCashflowProps> = ({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-[62px_minmax(0,1fr)_82px_86px] sm:grid-cols-[72px_minmax(0,1fr)_96px_104px] gap-2 items-center px-3 py-2 hover:bg-slate-50/70 transition-colors">
+                    <div
+                      className={`grid grid-cols-[62px_minmax(0,1fr)_82px_86px] sm:grid-cols-[72px_minmax(0,1fr)_96px_104px] gap-2 items-center px-3 py-2 transition-colors ${
+                        showGreenPaid
+                          ? 'bg-emerald-50/90 hover:bg-emerald-100/60'
+                          : 'hover:bg-slate-50/70'
+                      }`}
+                    >
                       <div className="min-w-0">
                         <p
                           className={`font-mono tabular-nums text-[11px] font-semibold leading-tight whitespace-nowrap ${
@@ -1252,6 +1346,15 @@ export const DebitCardMiniCashflow: React.FC<DebitCardMiniCashflowProps> = ({
                         <p className="text-[11.5px] font-semibold text-slate-800 truncate leading-tight">
                           {row.description}
                         </p>
+                        {showGreenPaid && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded border bg-emerald-100 border-emerald-300/90 text-emerald-700 text-[8.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
+                            title="Already paid in main Cashflow"
+                          >
+                            <Check className="w-2 h-2 shrink-0" strokeWidth={3} />
+                            <span>Paid</span>
+                          </span>
+                        )}
                         {row.isLoanInflow && (
                           <span className="px-1 py-0.5 rounded border bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce] text-[8.5px] font-bold leading-none shrink-0 select-none">
                             loan
@@ -1267,7 +1370,11 @@ export const DebitCardMiniCashflow: React.FC<DebitCardMiniCashflowProps> = ({
                       <div className="text-right">
                         <p
                           className={`font-mono tabular-nums text-[11.5px] font-bold whitespace-nowrap ${
-                            isPositive ? 'text-emerald-600' : 'text-[#ff0000]'
+                            showGreenPaid
+                              ? 'text-emerald-700'
+                              : isPositive
+                                ? 'text-emerald-600'
+                                : 'text-[#ff0000]'
                           }`}
                         >
                           {isPositive ? '+' : '−'}

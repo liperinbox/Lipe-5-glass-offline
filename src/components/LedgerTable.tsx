@@ -2699,7 +2699,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     loan
                                   </span>
                                 )}
-                                {row.businessLoanId && (
+                                {(row.businessLoanId || row.sellBusinessId) && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded-md border ${
                                       isHidden
@@ -2708,9 +2708,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     } ${
                                       isPastDate ? 'text-[8.5px]' : 'text-[9.5px]'
                                     } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                                    title="Loan Business"
+                                    title={row.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                                   >
-                                    Loan Business
+                                    {row.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                                   </span>
                                 )}
                                 {row.isNegativeBalance && !isHidden && (
@@ -3581,7 +3581,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                       loan
                                     </span>
                                   )}
-                                  {row.businessLoanId && (
+                                  {(row.businessLoanId || row.sellBusinessId) && (
                                     <span
                                       className={`px-1.5 py-0.5 rounded-md border ${
                                         isHidden
@@ -3590,9 +3590,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                       } ${
                                         isPastDate ? 'text-[8px]' : 'text-[9px]'
                                       } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                                      title="Loan Business"
+                                      title={row.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                                     >
-                                      Loan Business
+                                      {row.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                                     </span>
                                   )}
                                   {row.hearted && !isPopped && (

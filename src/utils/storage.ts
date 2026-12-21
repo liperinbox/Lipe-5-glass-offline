@@ -9,6 +9,10 @@ import {
   FinanceBankTransactionType,
   LedgerState,
   SalaryConfig,
+  SellBusinessBatch,
+  SellBusinessItem,
+  SellBusinessRecord,
+  SellItemLogoId,
   Transaction,
   TransactionSourceKind,
   TransactionStatus,
@@ -21,6 +25,7 @@ import {
 import { getCardPreset, VALID_CARD_PRESET_IDS } from './cardManagement';
 import { isValidDateKey, isValidMonthKey, minMonth } from './date';
 import { createTransactionId } from './parser';
+import { VALID_SELL_ITEM_LOGO_IDS } from './sellItemLogos';
 
 const STORAGE_KEY_PREFIX = 'pesoledger_state_v1';
 export const OFFLINE_WORKSPACE_ID = 'offline_local';
@@ -103,6 +108,7 @@ export const EMPTY_LEDGER_STATE: LedgerState = {
   cardsCashflowSyncEnabled: true,
   businessLoanEnabled: true,
   businessLoans: [],
+  sellBusinesses: [],
   calendarEnabled: true,
   calendarEvents: [],
   deficitBankTransactions: [],
@@ -294,6 +300,14 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       rec.businessLoanRole === 'borrower_inflow' || rec.businessLoanRole === 'card_outflow'
         ? rec.businessLoanRole
         : undefined;
+    const sellBusinessId =
+      typeof rec.sellBusinessId === 'string' && VALID_ID_REGEX.test(rec.sellBusinessId.trim())
+        ? rec.sellBusinessId.trim()
+        : undefined;
+    const sellBatchId =
+      typeof rec.sellBatchId === 'string' && VALID_ID_REGEX.test(rec.sellBatchId.trim())
+        ? rec.sellBatchId.trim()
+        : undefined;
     const calendarEventId =
       typeof rec.calendarEventId === 'string' && VALID_ID_REGEX.test(rec.calendarEventId.trim())
         ? rec.calendarEventId.trim()
@@ -335,6 +349,8 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       ...(linkedFinanceTxId ? { linkedFinanceTxId } : {}),
       ...(businessLoanId ? { businessLoanId } : {}),
       ...(businessLoanRole ? { businessLoanRole } : {}),
+      ...(sellBusinessId ? { sellBusinessId } : {}),
+      ...(sellBatchId ? { sellBatchId } : {}),
       ...(calendarEventId ? { calendarEventId } : {}),
     });
   });
@@ -819,6 +835,14 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         typeof rec.businessLoanId === 'string' && VALID_ID_REGEX.test(rec.businessLoanId.trim())
           ? rec.businessLoanId.trim()
           : undefined;
+      const sellBusinessId =
+        typeof rec.sellBusinessId === 'string' && VALID_ID_REGEX.test(rec.sellBusinessId.trim())
+          ? rec.sellBusinessId.trim()
+          : undefined;
+      const sellBatchId =
+        typeof rec.sellBatchId === 'string' && VALID_ID_REGEX.test(rec.sellBatchId.trim())
+          ? rec.sellBatchId.trim()
+          : undefined;
       const cashLoanDepositBankId =
         typeof rec.cashLoanDepositBankId === 'string' &&
         VALID_ID_REGEX.test(rec.cashLoanDepositBankId.trim())
@@ -851,6 +875,8 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         ...(interestPct !== undefined ? { interestPct } : {}),
         ...(principalAmount !== undefined ? { principalAmount } : {}),
         ...(businessLoanId ? { businessLoanId } : {}),
+        ...(sellBusinessId ? { sellBusinessId } : {}),
+        ...(sellBatchId ? { sellBatchId } : {}),
         ...(rec.isCashLoan === true ? { isCashLoan: true } : {}),
         ...(cashLoanDepositBankId ? { cashLoanDepositBankId } : {}),
         ...(cashLoanInflowTxId ? { cashLoanInflowTxId } : {}),
@@ -921,6 +947,114 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
           typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
             ? rec.createdAt
             : Date.now() + idx,
+        ...(typeof rec.updatedAt === 'number' &&
+        Number.isFinite(rec.updatedAt) &&
+        rec.updatedAt >= 0
+          ? { updatedAt: rec.updatedAt }
+          : {}),
+      });
+    });
+  }
+
+  const sellBusinesses: SellBusinessRecord[] = [];
+  if (Array.isArray(obj.sellBusinesses)) {
+    obj.sellBusinesses.forEach((sb, bizIdx) => {
+      if (!sb || typeof sb !== 'object') return;
+      const rec = sb as Record<string, unknown>;
+      const name =
+        typeof rec.name === 'string' && rec.name.trim()
+          ? rec.name.trim().slice(0, 120)
+          : `Sell Business ${bizIdx + 1}`;
+      const batches: SellBusinessBatch[] = [];
+      if (Array.isArray(rec.batches)) {
+        rec.batches.forEach((b, bIdx) => {
+          if (!b || typeof b !== 'object') return;
+          const bRec = b as Record<string, unknown>;
+          const purchaseDate =
+            typeof bRec.purchaseDate === 'string' ? bRec.purchaseDate.trim() : '';
+          const cardId =
+            typeof bRec.cardId === 'string' && VALID_ID_REGEX.test(bRec.cardId.trim())
+              ? bRec.cardId.trim()
+              : '';
+          if (!isValidDateKey(purchaseDate) || !cardId) return;
+
+          const items: SellBusinessItem[] = [];
+          if (Array.isArray(bRec.items)) {
+            bRec.items.forEach((it, iIdx) => {
+              if (!it || typeof it !== 'object') return;
+              const iRec = it as Record<string, unknown>;
+              const itemName =
+                typeof iRec.name === 'string' && iRec.name.trim()
+                  ? iRec.name.trim().slice(0, 120)
+                  : `Item ${iIdx + 1}`;
+              const rawLogo = typeof iRec.logoId === 'string' ? iRec.logoId.trim() : '';
+              const logoId: SellItemLogoId = VALID_SELL_ITEM_LOGO_IDS.has(rawLogo as SellItemLogoId)
+                ? (rawLogo as SellItemLogoId)
+                : 'box';
+              const rawQty = Math.round(Number(iRec.quantity));
+              const quantity = Number.isInteger(rawQty) && rawQty >= 1 ? Math.min(100000, rawQty) : 1;
+              const rawRetail = Number(iRec.retailPrice);
+              const retailPrice =
+                Number.isFinite(rawRetail) && rawRetail >= 0
+                  ? Math.round(rawRetail * 100) / 100
+                  : 0;
+              const rawSelling = Number(iRec.sellingPrice);
+              const sellingPrice =
+                Number.isFinite(rawSelling) && rawSelling >= 0
+                  ? Math.round(rawSelling * 100) / 100
+                  : 0;
+
+              items.push({
+                id: ensureValidId(iRec.id),
+                name: itemName,
+                logoId,
+                quantity,
+                retailPrice,
+                sellingPrice,
+              });
+            });
+          }
+          if (items.length === 0) return;
+
+          const rawShipping = Number(bRec.shippingFee);
+          const shippingFee =
+            Number.isFinite(rawShipping) && rawShipping >= 0
+              ? Math.round(rawShipping * 100) / 100
+              : 0;
+          const rawBatchNum = Math.round(Number(bRec.batchNumber));
+          const batchNumber =
+            Number.isInteger(rawBatchNum) && rawBatchNum >= 1 ? rawBatchNum : bIdx + 1;
+
+          batches.push({
+            id: ensureValidId(bRec.id),
+            batchNumber,
+            purchaseDate,
+            cardId,
+            shippingFee,
+            items,
+            createdAt:
+              typeof bRec.createdAt === 'number' &&
+              Number.isFinite(bRec.createdAt) &&
+              bRec.createdAt >= 0
+                ? bRec.createdAt
+                : Date.now() + bIdx,
+            ...(typeof bRec.updatedAt === 'number' &&
+            Number.isFinite(bRec.updatedAt) &&
+            bRec.updatedAt >= 0
+              ? { updatedAt: bRec.updatedAt }
+              : {}),
+          });
+        });
+      }
+
+      sellBusinesses.push({
+        id: ensureValidId(rec.id),
+        name,
+        batches,
+        createdAt:
+          typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
+            ? rec.createdAt
+            : Date.now() + bizIdx,
         ...(typeof rec.updatedAt === 'number' &&
         Number.isFinite(rec.updatedAt) &&
         rec.updatedAt >= 0
@@ -1059,6 +1193,7 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     cardsCashflowSyncEnabled,
     businessLoanEnabled,
     businessLoans,
+    sellBusinesses,
     calendarEnabled,
     calendarEvents,
     deficitBankTransactions,
@@ -1090,6 +1225,7 @@ export function exportLedgerJson(state: LedgerState): string {
     cardsCashflowSyncEnabled: state.cardsCashflowSyncEnabled !== false,
     businessLoanEnabled: state.businessLoanEnabled !== false,
     businessLoans: state.businessLoans ?? [],
+    sellBusinesses: state.sellBusinesses ?? [],
     calendarEnabled: state.calendarEnabled !== false,
     calendarEvents: state.calendarEvents ?? [],
     deficitBankTransactions: state.deficitBankTransactions ?? [],
