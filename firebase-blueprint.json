@@ -76,6 +76,22 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "automationsEnabled": {
+          "type": "boolean",
+          "description": "Whether recurring automations are active."
+        },
+        "cardsCashflowSyncEnabled": {
+          "type": "boolean",
+          "description": "Whether Credit Card transactions sync to main Cashflow."
+        },
+        "businessLoanEnabled": {
+          "type": "boolean",
+          "description": "Whether Business Loans reflect in Finance and Cashflow."
+        },
+        "calendarEnabled": {
+          "type": "boolean",
+          "description": "Whether Calendar events and Cashflow reflections are active."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -252,6 +268,58 @@
         "linkedFinanceTxId": {
           "type": "string",
           "description": "Optional linked FinanceBankTransaction ID for bidirectional Finance and Cashflow sync.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCreditDisplayOnly": {
+          "type": "boolean",
+          "description": "Whether a Credit Loan happening-date inflow is shown in Cashflow for display only."
+        },
+        "loanDepositBankId": {
+          "type": "string",
+          "description": "Optional Savings Bank UserApp ID where a Cash Loan inflow is deposited.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loanPrincipalAmount": {
+          "type": "number",
+          "description": "Optional total borrowed principal for a loan group."
+        },
+        "loanTerms": {
+          "type": "number",
+          "description": "Optional total number of installments for a loan group."
+        },
+        "businessLoanId": {
+          "type": "string",
+          "description": "Optional Business Loan ID linking synced Cashflow entries.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessLoanRole": {
+          "type": "string",
+          "description": "Distinguishes borrower repayment inflow vs card/app repayment outflow for a Business Loan.",
+          "enum": ["borrower_inflow", "card_outflow"]
+        },
+        "sellBusinessId": {
+          "type": "string",
+          "description": "Optional Sell Business ID linking synced Cashflow credit card charge outflows.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellBatchId": {
+          "type": "string",
+          "description": "Optional Sell Business Batch ID linking synced Cashflow outflows to a Buy Items batch.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "calendarEventId": {
+          "type": "string",
+          "description": "Optional CalendarEvent ID linking a synced Cashflow entry.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -651,7 +719,20 @@
         "presetId": {
           "type": "string",
           "description": "Card theme preset identifier.",
-          "enum": ["credit-obsidian", "credit-rose", "credit-amber", "debit-coral", "debit-midnight", "debit-emerald"]
+          "enum": [
+            "credit-obsidian",
+            "credit-rose",
+            "credit-amber",
+            "credit-sky",
+            "credit-yellow",
+            "credit-blood",
+            "debit-coral",
+            "debit-midnight",
+            "debit-emerald",
+            "debit-sky",
+            "debit-yellow",
+            "debit-blood"
+          ]
         },
         "kind": {
           "type": "string",
@@ -697,6 +778,10 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cashflowSyncEnabled": {
+          "type": "boolean",
+          "description": "Optional per-card toggle controlling whether card transactions sync to main Cashflow."
         },
         "createdAt": {
           "type": "number",
@@ -777,6 +862,37 @@
         "sourceId": {
           "type": "string",
           "description": "Optional linked entity ID matching sourceKind.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isLoanAutomation": {
+          "type": "boolean",
+          "description": "Whether this rule schedules recurring Cash Loan inflows and billing-cycle due outflows."
+        },
+        "loanAutomationMode": {
+          "type": "string",
+          "description": "Loan automation mode.",
+          "enum": ["cash", "credit"]
+        },
+        "loanInterestPct": {
+          "type": "number",
+          "description": "Monthly add-on interest percentage applied to total borrowed principal."
+        },
+        "loanTerms": {
+          "type": "number",
+          "description": "Number of monthly installment terms (1 to 60)."
+        },
+        "loanCardId": {
+          "type": "string",
+          "description": "Optional Credit Card UserCard ID whose billing cycle determines installment due dates.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loanDepositBankId": {
+          "type": "string",
+          "description": "Optional Savings Bank UserApp ID where the Cash Loan inflow is deposited.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -933,6 +1049,68 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "installmentGroupId": {
+          "type": "string",
+          "description": "Optional installment group ID connecting multi-term credit card charges.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "installmentIndex": {
+          "type": "number",
+          "description": "1-based installment index within an installment group."
+        },
+        "installmentTerms": {
+          "type": "number",
+          "description": "Total number of terms in an installment group."
+        },
+        "interestPct": {
+          "type": "number",
+          "description": "Monthly interest percentage applied to total principal borrowed."
+        },
+        "principalAmount": {
+          "type": "number",
+          "description": "Original total principal borrowed across the charge or installment group."
+        },
+        "businessLoanId": {
+          "type": "string",
+          "description": "Optional Business Loan ID linking this Credit Card charge to a Loan Business record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellBusinessId": {
+          "type": "string",
+          "description": "Optional Sell Business ID linking this Credit Card charge to a Sell Business record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellBatchId": {
+          "type": "string",
+          "description": "Optional Sell Business Batch ID linking this Credit Card charge to a Buy Items batch.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCashLoan": {
+          "type": "boolean",
+          "description": "Whether a Credit Card transaction is a Cash Loan."
+        },
+        "cashLoanDepositBankId": {
+          "type": "string",
+          "description": "Optional Savings Bank UserApp ID where Cash Loan proceeds are deposited.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cashLoanInflowTxId": {
+          "type": "string",
+          "description": "Optional linked Cashflow Inflow Transaction ID for a Credit Card Cash Loan.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "createdAt": {
           "type": "number",
           "description": "Client creation timestamp in milliseconds."
@@ -957,6 +1135,324 @@
         "category",
         "amount",
         "delta",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessLoan": {
+      "title": "BusinessLoan",
+      "description": "Admin-only Loan Business record tracking borrower principal, funding source, and interest schedule.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Business loan unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "borrowerFriendId": {
+          "type": "string",
+          "description": "Linked Friend ID representing the borrower.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name for the business loan.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "principalAmount": {
+          "type": "number",
+          "description": "Non-negative principal borrowed."
+        },
+        "happeningDate": {
+          "type": "string",
+          "description": "Disbursement date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "fundingSourceKind": {
+          "type": "string",
+          "description": "Funding source type.",
+          "enum": ["card", "app"]
+        },
+        "fundingSourceId": {
+          "type": "string",
+          "description": "Funding credit card or debt app ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cardInterestPct": {
+          "type": "number",
+          "description": "Monthly card/app interest percentage."
+        },
+        "profitInterestPct": {
+          "type": "number",
+          "description": "Monthly profit interest percentage."
+        },
+        "terms": {
+          "type": "number",
+          "description": "Number of monthly installment terms (1 to 60)."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "borrowerFriendId",
+        "name",
+        "principalAmount",
+        "happeningDate",
+        "fundingSourceKind",
+        "fundingSourceId",
+        "cardInterestPct",
+        "profitInterestPct",
+        "terms",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "SellBusiness": {
+      "title": "SellBusiness",
+      "description": "Admin-only Sell Business record containing bounded purchase batches and POS sales history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Sell Business unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Sell Business display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "batches": {
+          "type": "array",
+          "description": "Bounded list of item purchase batches (max 200)."
+        },
+        "sales": {
+          "type": "array",
+          "description": "Bounded list of recorded POS sales (max 500)."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "name",
+        "batches",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "User-owned calendar event with optional Cashflow reflection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Calendar event unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Event date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Event title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "time": {
+          "type": "string",
+          "description": "Optional 24-hour time string HH:MM.",
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional event notes.",
+          "maxLength": 500
+        },
+        "reflectInCashflow": {
+          "type": "boolean",
+          "description": "Whether this event reflects in main Cashflow."
+        },
+        "txType": {
+          "type": "string",
+          "description": "Cashflow direction when reflected.",
+          "enum": ["inflow", "outflow"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative Cashflow amount when reflected."
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Optional tag entity kind.",
+          "enum": ["app", "category", "friend"]
+        },
+        "sourceId": {
+          "type": "string",
+          "description": "Optional tag entity ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "date",
+        "title",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "DeficitBankTransaction": {
+      "title": "DeficitBankTransaction",
+      "description": "User-owned isolated Deficit Bank piggy-bank transaction.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Deficit bank transaction unique identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Direction of piggy-bank entry.",
+          "enum": ["inflow", "outflow"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative Philippine Peso amount."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short label or note.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "date",
+        "type",
+        "amount",
+        "description",
         "createdAt",
         "serverCreatedAt",
         "updatedAt"
@@ -1003,6 +1499,22 @@
     "/users/{userId}/financeTransactions/{financeTxId}": {
       "schema": { "$ref": "#/entities/FinanceBankTransaction" },
       "description": "Admin-only isolated bank deposits, withdrawals, and manual balance adjustments for the Finance hub."
+    },
+    "/users/{userId}/businessLoans/{loanId}": {
+      "schema": { "$ref": "#/entities/BusinessLoan" },
+      "description": "Admin-only Loan Business records."
+    },
+    "/users/{userId}/sellBusinesses/{sellBusinessId}": {
+      "schema": { "$ref": "#/entities/SellBusiness" },
+      "description": "Admin-only Sell Business records with batches and POS sales."
+    },
+    "/users/{userId}/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "User-owned Calendar events."
+    },
+    "/users/{userId}/deficitBankTransactions/{deficitTxId}": {
+      "schema": { "$ref": "#/entities/DeficitBankTransaction" },
+      "description": "User-owned isolated Deficit Bank transactions."
     },
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },

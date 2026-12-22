@@ -50,13 +50,16 @@ import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { computeSellBusinessCombinedProfit } from '../utils/sellBusinessSync';
 import { AppAccountModal } from './AppAccountModal';
+import { BusinessTransactionsSheet } from './BusinessTransactionsSheet';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FriendModal } from './FriendModal';
 import { SellBusinessSection } from './SellBusinessSection';
 
 const BUSINESS_MINIMIZED_STORAGE_KEY = 'pesoledger_business_minimized_v1';
 const LOAN_BUSINESS_MINIMIZE_KEY = 'loan_business';
+const BUSINESS_TRANSACTIONS_MINIMIZE_KEY = 'business_transactions';
 
 function loadMinimizedBusinessMap(): Record<string, boolean> {
   if (typeof window === 'undefined') return {};
@@ -350,6 +353,15 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     return roundPeso(total);
   }, [creditCards, financeTransactions, todayKey, transactions, hiddenIds]);
 
+  // Combined Total Business Profit (Loan Business + all Sell Businesses)
+  const totalBusinessProfit = useMemo(() => {
+    let sellProfit = 0;
+    for (const biz of sellBusinesses) {
+      sellProfit = roundPeso(sellProfit + computeSellBusinessCombinedProfit(biz));
+    }
+    return roundPeso(portfolioSummary.totalExpectedProfit + sellProfit);
+  }, [portfolioSummary.totalExpectedProfit, sellBusinesses]);
+
   // Business-only Total Debt (excludes all personal Finance transactions)
   const businessDebtSummary = useMemo(
     () =>
@@ -501,33 +513,55 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch">
-          {/* Left Tile: Available Credit (Same as Finance Page) */}
-          <div className="home-sky-widget h-full rounded-[20px] px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left">
-            <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-4 items-stretch">
+          {/* Left Tile (Blue): Available Credit (Same as Finance Page) */}
+          <div className="home-sky-widget h-full rounded-[20px] px-3 sm:px-5 py-3 sm:py-4 min-h-[88px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left">
+            <span className="text-[11px] sm:text-xs font-medium text-white/90 truncate">
               Available Credit
             </span>
 
-            <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+            <p className="tabular-nums text-[15px] sm:text-[22px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
               {formatPeso(totalAvailableCredit)}
             </p>
           </div>
 
-          {/* Right Tile: Total Debt (Business Only) */}
+          {/* Center Tile (Light Green): Total Business Profit */}
+          <div
+            aria-label="Total Business Profit"
+            className="h-full rounded-[20px] bg-gradient-to-br from-[#DCFCE7] via-[#BBF7D0] to-[#86EFAC] border border-[#86EFAC] text-[#14532D] px-3 sm:px-5 py-3 sm:py-4 min-h-[88px] sm:min-h-[108px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(22,163,74,0.22)] text-left"
+          >
+            <span className="text-[11px] sm:text-xs font-semibold text-[#166534] truncate">
+              Total Business Profit
+            </span>
+
+            <p
+              className={`tabular-nums text-[15px] sm:text-[22px] font-semibold tracking-[-0.02em] leading-tight truncate ${
+                totalBusinessProfit < 0 ? 'text-[#DC2626]' : 'text-[#14532D]'
+              }`}
+            >
+              {totalBusinessProfit > 0
+                ? `+${formatPeso(totalBusinessProfit)}`
+                : totalBusinessProfit < 0
+                  ? `−${formatPeso(Math.abs(totalBusinessProfit))}`
+                  : formatPeso(0)}
+            </p>
+          </div>
+
+          {/* Right Tile (Red): Total Debt (Business Only) */}
           <div
             aria-label="Business Total Debt"
-            className="h-full rounded-[20px] bg-[#FF0000] text-white px-3.5 sm:px-5 py-3 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] text-left"
+            className="h-full rounded-[20px] bg-[#FF0000] text-white px-3 sm:px-5 py-3 sm:py-4 min-h-[88px] sm:min-h-[108px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] text-left"
           >
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-white/90 truncate">
                 Total Debt
               </span>
-              <span className="text-[10px] sm:text-[11px] font-medium text-white/80 truncate">
+              <span className="hidden sm:inline text-[10px] sm:text-[11px] font-medium text-white/80 truncate">
                 Business only
               </span>
             </div>
 
-            <p className="tabular-nums text-[18px] sm:text-[24px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+            <p className="tabular-nums text-[15px] sm:text-[22px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
               {formatPeso(businessDebtSummary.totalDebt)}
             </p>
           </div>
@@ -1507,6 +1541,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
           key={sellBiz.id}
           business={sellBiz}
           creditCards={creditCards}
+          friends={friends}
           transactions={transactions}
           financeTransactions={financeTransactions}
           todayKey={todayKey}
@@ -1515,9 +1550,24 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
           onToggleMinimize={() => toggleBusinessMinimized(sellBiz.id)}
           onSaveBusiness={onSaveSellBusiness}
           onDeleteBusiness={onDeleteSellBusiness}
+          onSaveFriend={onSaveFriend}
           onOpenCardsModal={onOpenCardsModal}
         />
       ))}
+
+      {/* Light Butter-Yellow Business Transactions Sheet (Happening vs. Due Dates) */}
+      <BusinessTransactionsSheet
+        businessLoans={businessLoans}
+        sellBusinesses={sellBusinesses}
+        cards={cards}
+        apps={apps}
+        friends={friends}
+        transactions={transactions}
+        todayKey={todayKey}
+        hiddenIds={hiddenIds}
+        isMinimized={Boolean(minimizedMap[BUSINESS_TRANSACTIONS_MINIMIZE_KEY])}
+        onToggleMinimize={() => toggleBusinessMinimized(BUSINESS_TRANSACTIONS_MINIMIZE_KEY)}
+      />
 
       {/* Add New Sell Business Modal */}
       <AnimatePresence>

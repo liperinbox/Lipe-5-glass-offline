@@ -12,6 +12,7 @@ import {
   SellBusinessBatch,
   SellBusinessItem,
   SellBusinessRecord,
+  SellBusinessSale,
   SellItemLogoId,
   Transaction,
   TransactionSourceKind,
@@ -1047,10 +1048,73 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         });
       }
 
+      const sales: SellBusinessSale[] = [];
+      if (Array.isArray(rec.sales)) {
+        rec.sales.forEach((s, sIdx) => {
+          if (!s || typeof s !== 'object') return;
+          const sRec = s as Record<string, unknown>;
+          const date = typeof sRec.date === 'string' ? sRec.date.trim() : '';
+          const buyerFriendId =
+            typeof sRec.buyerFriendId === 'string' && VALID_ID_REGEX.test(sRec.buyerFriendId.trim())
+              ? sRec.buyerFriendId.trim()
+              : '';
+          const batchId =
+            typeof sRec.batchId === 'string' && VALID_ID_REGEX.test(sRec.batchId.trim())
+              ? sRec.batchId.trim()
+              : '';
+          const itemId =
+            typeof sRec.itemId === 'string' && VALID_ID_REGEX.test(sRec.itemId.trim())
+              ? sRec.itemId.trim()
+              : '';
+          const rawAmt = Number(sRec.amount);
+          if (!isValidDateKey(date) || !batchId || !itemId || !Number.isFinite(rawAmt) || rawAmt < 0) {
+            return;
+          }
+          const rawQty = Math.round(Number(sRec.quantity));
+          const quantity = Number.isInteger(rawQty) && rawQty >= 1 ? Math.min(100000, rawQty) : 1;
+          const rawUnitRetail = Number(sRec.unitRetailPrice);
+          const unitRetailPrice =
+            Number.isFinite(rawUnitRetail) && rawUnitRetail >= 0
+              ? Math.round(rawUnitRetail * 100) / 100
+              : 0;
+          const rawLogo = typeof sRec.itemLogoId === 'string' ? sRec.itemLogoId.trim() : '';
+          const itemLogoId: SellItemLogoId = VALID_SELL_ITEM_LOGO_IDS.has(rawLogo as SellItemLogoId)
+            ? (rawLogo as SellItemLogoId)
+            : 'box';
+
+          sales.push({
+            id: ensureValidId(sRec.id),
+            buyerFriendId,
+            buyerName:
+              typeof sRec.buyerName === 'string' && sRec.buyerName.trim()
+                ? sRec.buyerName.trim().slice(0, 120)
+                : 'Buyer',
+            batchId,
+            itemId,
+            itemName:
+              typeof sRec.itemName === 'string' && sRec.itemName.trim()
+                ? sRec.itemName.trim().slice(0, 120)
+                : 'Item',
+            itemLogoId,
+            quantity,
+            unitRetailPrice,
+            amount: Math.round(rawAmt * 100) / 100,
+            date,
+            createdAt:
+              typeof sRec.createdAt === 'number' &&
+              Number.isFinite(sRec.createdAt) &&
+              sRec.createdAt >= 0
+                ? sRec.createdAt
+                : Date.now() + sIdx,
+          });
+        });
+      }
+
       sellBusinesses.push({
         id: ensureValidId(rec.id),
         name,
         batches,
+        ...(sales.length > 0 ? { sales } : {}),
         createdAt:
           typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
             ? rec.createdAt

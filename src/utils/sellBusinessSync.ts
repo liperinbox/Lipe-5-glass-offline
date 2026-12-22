@@ -119,6 +119,46 @@ export function computeSellBusinessMetrics(
 }
 
 /**
+ * Computes combined net profit for a Sell Business:
+ * realized profit on sold items + projected profit on remaining unsold items - shipping fees.
+ * Never double-counts sold units, and automatically reflects custom Sell Now prices.
+ */
+export function computeSellBusinessCombinedProfit(business: SellBusinessRecord): number {
+  const sales = business.sales ?? [];
+  const soldQtyByKey = new Map<string, number>();
+  let realizedSalesProfit = 0;
+
+  for (const s of sales) {
+    const qty = Math.max(1, Math.round(Number(s.quantity) || 1));
+    const key = `${s.batchId}::${s.itemId}`;
+    soldQtyByKey.set(key, (soldQtyByKey.get(key) ?? 0) + qty);
+    const saleRevenue = Number(s.amount) || 0;
+    const saleCapital = roundPeso((Number(s.unitRetailPrice) || 0) * qty);
+    realizedSalesProfit = roundPeso(realizedSalesProfit + (saleRevenue - saleCapital));
+  }
+
+  let unsoldProjectedProfit = 0;
+  let totalShippingFees = 0;
+
+  for (const batch of business.batches) {
+    totalShippingFees = roundPeso(totalShippingFees + Math.max(0, Number(batch.shippingFee) || 0));
+    for (const item of batch.items) {
+      const totalQty = Math.max(1, Math.round(Number(item.quantity) || 1));
+      const soldQty = soldQtyByKey.get(`${batch.id}::${item.id}`) ?? 0;
+      const unsoldQty = Math.max(0, totalQty - soldQty);
+      if (unsoldQty > 0) {
+        const unitMargin = roundPeso(
+          Math.max(0, Number(item.sellingPrice) || 0) - Math.max(0, Number(item.retailPrice) || 0)
+        );
+        unsoldProjectedProfit = roundPeso(unsoldProjectedProfit + unitMargin * unsoldQty);
+      }
+    }
+  }
+
+  return roundPeso(realizedSalesProfit + unsoldProjectedProfit - totalShippingFees);
+}
+
+/**
  * Pure, deterministic sync engine for Sell Business batches:
  * - Each batch (1 "Buy Items" transaction, even with multiple items + shipping fee)
  *   creates exactly 1 Credit Card charge (NOT a Cash Loan!) in Finance (`financeTransactions`)

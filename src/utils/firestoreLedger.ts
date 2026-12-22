@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -20,9 +21,13 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AutomationRule,
+  BusinessLoanRecord,
+  CalendarEvent,
+  DeficitBankTransaction,
   FinanceBankTransaction,
   LedgerState,
   SalaryConfig,
+  SellBusinessRecord,
   Transaction,
   UserApp,
   UserCard,
@@ -159,6 +164,10 @@ function buildRootFields(state: LedgerState) {
     suppressedSalaryMonths: sanitizeSuppressedMonths(state.suppressedSalaryMonths),
     suppressedAutomationSlots: sanitizeSuppressedMonths(state.suppressedAutomationSlots),
     defaultSavingsAppId,
+    automationsEnabled: state.automationsEnabled !== false,
+    cardsCashflowSyncEnabled: state.cardsCashflowSyncEnabled !== false,
+    businessLoanEnabled: state.businessLoanEnabled !== false,
+    calendarEnabled: state.calendarEnabled !== false,
   };
 }
 
@@ -436,16 +445,22 @@ export function subscribeToUserLedger(
     onError: (err: Error) => void;
   }
 ): () => void {
-  const allowAdminCollections = isWhitelistedAdminEmail(auth.currentUser?.email);
+  const allowAdminCollections =
+    Boolean(auth.currentUser?.emailVerified) &&
+    isWhitelistedAdminEmail(auth.currentUser?.email);
   let rootDocData: Record<string, unknown> | null = null;
   let txList: Transaction[] = [];
   let salaryList: SalaryConfig[] = [];
   let appList: UserApp[] = [];
   let categoryList: UserCategory[] = [];
   let friendList: UserFriend[] = [];
+  let calendarEventList: CalendarEvent[] = [];
+  let deficitTxList: DeficitBankTransaction[] = [];
   let cardList: UserCard[] = [];
   let automationList: AutomationRule[] = [];
   let financeTxList: FinanceBankTransaction[] = [];
+  let businessLoanList: BusinessLoanRecord[] = [];
+  let sellBusinessList: SellBusinessRecord[] = [];
 
   const ready = {
     root: false,
@@ -454,9 +469,13 @@ export function subscribeToUserLedger(
     app: false,
     category: false,
     friend: false,
+    calendarEvent: false,
+    deficitTx: false,
     card: !allowAdminCollections,
     automation: !allowAdminCollections,
     financeTx: !allowAdminCollections,
+    businessLoan: !allowAdminCollections,
+    sellBusiness: !allowAdminCollections,
   };
 
   const emitIfReady = () => {
@@ -467,9 +486,13 @@ export function subscribeToUserLedger(
       !ready.app ||
       !ready.category ||
       !ready.friend ||
+      !ready.calendarEvent ||
+      !ready.deficitTx ||
       !ready.card ||
       !ready.automation ||
-      !ready.financeTx
+      !ready.financeTx ||
+      !ready.businessLoan ||
+      !ready.sellBusiness
     ) {
       return;
     }
@@ -488,15 +511,23 @@ export function subscribeToUserLedger(
       suppressedSalaryMonths: rootDocData?.suppressedSalaryMonths ?? [],
       suppressedAutomationSlots: rootDocData?.suppressedAutomationSlots ?? [],
       defaultSavingsAppId: rootDocData?.defaultSavingsAppId,
+      automationsEnabled: rootDocData?.automationsEnabled,
+      cardsCashflowSyncEnabled: rootDocData?.cardsCashflowSyncEnabled,
+      businessLoanEnabled: rootDocData?.businessLoanEnabled,
+      calendarEnabled: rootDocData?.calendarEnabled,
       profile: rootDocData?.profile ?? { name: '' },
       transactions: txList,
       salaries: salaryList,
       apps: appList,
       categories: categoryList,
       friends: friendList,
+      calendarEvents: calendarEventList,
+      deficitBankTransactions: deficitTxList,
       cards: cardList,
       automations: automationList,
       financeTransactions: financeTxList,
+      businessLoans: businessLoanList,
+      sellBusinesses: sellBusinessList,
     });
 
     callbacks.onData(combined);
@@ -521,7 +552,7 @@ export function subscribeToUserLedger(
 
   const txPath = `users/${userId}/transactions`;
   const unsubTx = onSnapshot(
-    query(collection(db, 'users', userId, 'transactions'), where('userId', '==', userId)),
+    query(collection(db, 'users', userId, 'transactions'), where('userId', '==', userId), limit(2000)),
     (snapshot) => {
       txList = snapshot.docs.map((d) => d.data() as Transaction);
       ready.tx = true;
@@ -538,7 +569,7 @@ export function subscribeToUserLedger(
 
   const salaryPath = `users/${userId}/salaries`;
   const unsubSalaries = onSnapshot(
-    query(collection(db, 'users', userId, 'salaries'), where('userId', '==', userId)),
+    query(collection(db, 'users', userId, 'salaries'), where('userId', '==', userId), limit(500)),
     (snapshot) => {
       salaryList = snapshot.docs.map((d) => d.data() as SalaryConfig);
       ready.salary = true;
@@ -555,7 +586,7 @@ export function subscribeToUserLedger(
 
   const appPath = `users/${userId}/apps`;
   const unsubApps = onSnapshot(
-    query(collection(db, 'users', userId, 'apps'), where('userId', '==', userId)),
+    query(collection(db, 'users', userId, 'apps'), where('userId', '==', userId), limit(500)),
     (snapshot) => {
       appList = snapshot.docs
         .map((d) => d.data() as UserApp)
@@ -574,7 +605,7 @@ export function subscribeToUserLedger(
 
   const categoryPath = `users/${userId}/categories`;
   const unsubCategories = onSnapshot(
-    query(collection(db, 'users', userId, 'categories'), where('userId', '==', userId)),
+    query(collection(db, 'users', userId, 'categories'), where('userId', '==', userId), limit(500)),
     (snapshot) => {
       categoryList = snapshot.docs
         .map((d) => d.data() as UserCategory)
@@ -593,7 +624,7 @@ export function subscribeToUserLedger(
 
   const friendPath = `users/${userId}/friends`;
   const unsubFriends = onSnapshot(
-    query(collection(db, 'users', userId, 'friends'), where('userId', '==', userId)),
+    query(collection(db, 'users', userId, 'friends'), where('userId', '==', userId), limit(500)),
     (snapshot) => {
       friendList = snapshot.docs
         .map((d) => d.data() as UserFriend)
@@ -610,13 +641,69 @@ export function subscribeToUserLedger(
     }
   );
 
+  const calPath = `users/${userId}/calendarEvents`;
+  const unsubCalendar = onSnapshot(
+    query(collection(db, 'users', userId, 'calendarEvents'), where('userId', '==', userId), limit(1000)),
+    (snapshot) => {
+      calendarEventList = snapshot.docs
+        .map((d) => d.data() as CalendarEvent)
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      ready.calendarEvent = true;
+      emitIfReady();
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        calendarEventList = [];
+        ready.calendarEvent = true;
+        emitIfReady();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, calPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+
+  const deficitPath = `users/${userId}/deficitBankTransactions`;
+  const unsubDeficit = onSnapshot(
+    query(
+      collection(db, 'users', userId, 'deficitBankTransactions'),
+      where('userId', '==', userId),
+      limit(1000)
+    ),
+    (snapshot) => {
+      deficitTxList = snapshot.docs
+        .map((d) => d.data() as DeficitBankTransaction)
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      ready.deficitTx = true;
+      emitIfReady();
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        deficitTxList = [];
+        ready.deficitTx = true;
+        emitIfReady();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, deficitPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+
   let unsubCards: (() => void) | null = null;
   let unsubAutomations: (() => void) | null = null;
   let unsubFinanceTxs: (() => void) | null = null;
+  let unsubBusinessLoans: (() => void) | null = null;
+  let unsubSellBusinesses: (() => void) | null = null;
   if (allowAdminCollections) {
     const cardPath = `users/${userId}/cards`;
     unsubCards = onSnapshot(
-      query(collection(db, 'users', userId, 'cards'), where('userId', '==', userId)),
+      query(collection(db, 'users', userId, 'cards'), where('userId', '==', userId), limit(200)),
       (snapshot) => {
         cardList = snapshot.docs
           .map((d) => d.data() as UserCard)
@@ -641,7 +728,7 @@ export function subscribeToUserLedger(
 
     const autoPath = `users/${userId}/automations`;
     unsubAutomations = onSnapshot(
-      query(collection(db, 'users', userId, 'automations'), where('userId', '==', userId)),
+      query(collection(db, 'users', userId, 'automations'), where('userId', '==', userId), limit(200)),
       (snapshot) => {
         automationList = snapshot.docs
           .map((d) => d.data() as AutomationRule)
@@ -666,7 +753,11 @@ export function subscribeToUserLedger(
 
     const financeTxPath = `users/${userId}/financeTransactions`;
     unsubFinanceTxs = onSnapshot(
-      query(collection(db, 'users', userId, 'financeTransactions'), where('userId', '==', userId)),
+      query(
+        collection(db, 'users', userId, 'financeTransactions'),
+        where('userId', '==', userId),
+        limit(2000)
+      ),
       (snapshot) => {
         financeTxList = snapshot.docs
           .map((d) => d.data() as FinanceBankTransaction)
@@ -688,6 +779,56 @@ export function subscribeToUserLedger(
         }
       }
     );
+
+    const bizLoanPath = `users/${userId}/businessLoans`;
+    unsubBusinessLoans = onSnapshot(
+      query(collection(db, 'users', userId, 'businessLoans'), where('userId', '==', userId), limit(500)),
+      (snapshot) => {
+        businessLoanList = snapshot.docs
+          .map((d) => d.data() as BusinessLoanRecord)
+          .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+        ready.businessLoan = true;
+        emitIfReady();
+      },
+      (error) => {
+        if (isPermissionDeniedError(error)) {
+          businessLoanList = [];
+          ready.businessLoan = true;
+          emitIfReady();
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, bizLoanPath);
+        } catch (wrapped) {
+          callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    );
+
+    const sellBizPath = `users/${userId}/sellBusinesses`;
+    unsubSellBusinesses = onSnapshot(
+      query(collection(db, 'users', userId, 'sellBusinesses'), where('userId', '==', userId), limit(200)),
+      (snapshot) => {
+        sellBusinessList = snapshot.docs
+          .map((d) => d.data() as SellBusinessRecord)
+          .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+        ready.sellBusiness = true;
+        emitIfReady();
+      },
+      (error) => {
+        if (isPermissionDeniedError(error)) {
+          sellBusinessList = [];
+          ready.sellBusiness = true;
+          emitIfReady();
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, sellBizPath);
+        } catch (wrapped) {
+          callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    );
   }
 
   return () => {
@@ -697,10 +838,126 @@ export function subscribeToUserLedger(
     unsubApps();
     unsubCategories();
     unsubFriends();
+    unsubCalendar();
+    unsubDeficit();
     if (unsubCards) unsubCards();
     if (unsubAutomations) unsubAutomations();
     if (unsubFinanceTxs) unsubFinanceTxs();
+    if (unsubBusinessLoans) unsubBusinessLoans();
+    if (unsubSellBusinesses) unsubSellBusinesses();
   };
+}
+
+export async function loadUserLedgerOnce(userId: string): Promise<{
+  exists: boolean;
+  state: LedgerState;
+}> {
+  const allowAdminCollections =
+    Boolean(auth.currentUser?.emailVerified) &&
+    isWhitelistedAdminEmail(auth.currentUser?.email);
+  const userPath = `users/${userId}`;
+  let rootSnap;
+  try {
+    rootSnap = await getDoc(doc(db, 'users', userId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  const rootDocData = rootSnap?.exists()
+    ? (rootSnap.data() as Record<string, unknown>)
+    : null;
+
+  const safeList = async <T,>(subcol: string, maxDocs: number, ignoreDenied = false): Promise<T[]> => {
+    const subPath = `users/${userId}/${subcol}`;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'users', userId, subcol), where('userId', '==', userId), limit(maxDocs))
+      );
+      return snap.docs.map((d) => d.data() as T);
+    } catch (error) {
+      if (ignoreDenied && isPermissionDeniedError(error)) {
+        return [];
+      }
+      handleFirestoreError(error, OperationType.LIST, subPath);
+    }
+  };
+
+  const [
+    txList,
+    salaryList,
+    appList,
+    categoryList,
+    friendList,
+    calendarEventList,
+    deficitTxList,
+    cardList,
+    automationList,
+    financeTxList,
+    businessLoanList,
+    sellBusinessList,
+  ] = await Promise.all([
+    safeList<Transaction>('transactions', 2000),
+    safeList<SalaryConfig>('salaries', 500),
+    safeList<UserApp>('apps', 500),
+    safeList<UserCategory>('categories', 500),
+    safeList<UserFriend>('friends', 500),
+    safeList<CalendarEvent>('calendarEvents', 1000, true),
+    safeList<DeficitBankTransaction>('deficitBankTransactions', 1000, true),
+    allowAdminCollections ? safeList<UserCard>('cards', 200, true) : Promise.resolve([]),
+    allowAdminCollections ? safeList<AutomationRule>('automations', 200, true) : Promise.resolve([]),
+    allowAdminCollections
+      ? safeList<FinanceBankTransaction>('financeTransactions', 2000, true)
+      : Promise.resolve([]),
+    allowAdminCollections
+      ? safeList<BusinessLoanRecord>('businessLoans', 500, true)
+      : Promise.resolve([]),
+    allowAdminCollections
+      ? safeList<SellBusinessRecord>('sellBusinesses', 200, true)
+      : Promise.resolve([]),
+  ]);
+
+  const rawRootMonth =
+    rootDocData && typeof rootDocData.rootMonth === 'string' && rootDocData.rootMonth
+      ? rootDocData.rootMonth
+      : null;
+
+  const combined = sanitizeLedgerState({
+    rootMonth: rawRootMonth,
+    rootDate: rootDocData?.rootDate,
+    rootBalance: rootDocData?.rootBalance ?? 0,
+    manualOverrides: rootDocData?.manualOverrides ?? {},
+    startingDates: rootDocData?.startingDates ?? {},
+    suppressedSalaryMonths: rootDocData?.suppressedSalaryMonths ?? [],
+    suppressedAutomationSlots: rootDocData?.suppressedAutomationSlots ?? [],
+    defaultSavingsAppId: rootDocData?.defaultSavingsAppId,
+    automationsEnabled: rootDocData?.automationsEnabled,
+    cardsCashflowSyncEnabled: rootDocData?.cardsCashflowSyncEnabled,
+    businessLoanEnabled: rootDocData?.businessLoanEnabled,
+    calendarEnabled: rootDocData?.calendarEnabled,
+    profile: rootDocData?.profile ?? { name: '' },
+    transactions: txList,
+    salaries: salaryList,
+    apps: appList,
+    categories: categoryList,
+    friends: friendList,
+    calendarEvents: calendarEventList,
+    deficitBankTransactions: deficitTxList,
+    cards: cardList,
+    automations: automationList,
+    financeTransactions: financeTxList,
+    businessLoans: businessLoanList,
+    sellBusinesses: sellBusinessList,
+  });
+
+  const hasData =
+    combined.rootMonth !== null ||
+    combined.transactions.length > 0 ||
+    (combined.apps?.length ?? 0) > 0 ||
+    (combined.cards?.length ?? 0) > 0 ||
+    (combined.businessLoans?.length ?? 0) > 0 ||
+    (combined.sellBusinesses?.length ?? 0) > 0;
+
+  return { exists: Boolean(rootDocData) && hasData, state: combined };
 }
 
 function buildTransactionCreateDoc(userId: string, tx: Transaction) {
@@ -774,6 +1031,32 @@ function buildTransactionCreateDoc(userId: string, tx: Transaction) {
     ...(automationMonthKey ? { automationMonthKey } : {}),
     ...(tx.automationEdited === true ? { automationEdited: true } : {}),
     ...(linkedFinanceTxId ? { linkedFinanceTxId } : {}),
+    ...(typeof tx.loanPrincipalAmount === 'number' &&
+    Number.isFinite(tx.loanPrincipalAmount) &&
+    tx.loanPrincipalAmount >= 0
+      ? { loanPrincipalAmount: tx.loanPrincipalAmount }
+      : {}),
+    ...(typeof tx.loanTerms === 'number' &&
+    Number.isFinite(tx.loanTerms) &&
+    tx.loanTerms >= 1 &&
+    tx.loanTerms <= 600
+      ? { loanTerms: Math.round(tx.loanTerms) }
+      : {}),
+    ...(tx.businessLoanId && VALID_ID_REGEX.test(tx.businessLoanId)
+      ? { businessLoanId: tx.businessLoanId }
+      : {}),
+    ...(tx.businessLoanRole === 'borrower_inflow' || tx.businessLoanRole === 'card_outflow'
+      ? { businessLoanRole: tx.businessLoanRole }
+      : {}),
+    ...(tx.sellBusinessId && VALID_ID_REGEX.test(tx.sellBusinessId)
+      ? { sellBusinessId: tx.sellBusinessId }
+      : {}),
+    ...(tx.sellBatchId && VALID_ID_REGEX.test(tx.sellBatchId)
+      ? { sellBatchId: tx.sellBatchId }
+      : {}),
+    ...(tx.calendarEventId && VALID_ID_REGEX.test(tx.calendarEventId)
+      ? { calendarEventId: tx.calendarEventId }
+      : {}),
     serverCreatedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -907,6 +1190,60 @@ function buildTransactionUpdateDoc(prevTx: Transaction, nextTx: Transaction) {
       : undefined;
   if (linkedFinanceTxId) payload.linkedFinanceTxId = linkedFinanceTxId;
   else if (prevTx.linkedFinanceTxId !== undefined) payload.linkedFinanceTxId = deleteField();
+
+  const loanPrincipalAmount =
+    typeof nextTx.loanPrincipalAmount === 'number' &&
+    Number.isFinite(nextTx.loanPrincipalAmount) &&
+    nextTx.loanPrincipalAmount >= 0
+      ? nextTx.loanPrincipalAmount
+      : undefined;
+  if (loanPrincipalAmount !== undefined) payload.loanPrincipalAmount = loanPrincipalAmount;
+  else if (prevTx.loanPrincipalAmount !== undefined) payload.loanPrincipalAmount = deleteField();
+
+  const loanTerms =
+    typeof nextTx.loanTerms === 'number' &&
+    Number.isFinite(nextTx.loanTerms) &&
+    nextTx.loanTerms >= 1 &&
+    nextTx.loanTerms <= 600
+      ? Math.round(nextTx.loanTerms)
+      : undefined;
+  if (loanTerms !== undefined) payload.loanTerms = loanTerms;
+  else if (prevTx.loanTerms !== undefined) payload.loanTerms = deleteField();
+
+  const businessLoanId =
+    nextTx.businessLoanId && VALID_ID_REGEX.test(nextTx.businessLoanId)
+      ? nextTx.businessLoanId
+      : undefined;
+  if (businessLoanId) payload.businessLoanId = businessLoanId;
+  else if (prevTx.businessLoanId !== undefined) payload.businessLoanId = deleteField();
+
+  const businessLoanRole =
+    nextTx.businessLoanRole === 'borrower_inflow' || nextTx.businessLoanRole === 'card_outflow'
+      ? nextTx.businessLoanRole
+      : undefined;
+  if (businessLoanRole) payload.businessLoanRole = businessLoanRole;
+  else if (prevTx.businessLoanRole !== undefined) payload.businessLoanRole = deleteField();
+
+  const sellBusinessId =
+    nextTx.sellBusinessId && VALID_ID_REGEX.test(nextTx.sellBusinessId)
+      ? nextTx.sellBusinessId
+      : undefined;
+  if (sellBusinessId) payload.sellBusinessId = sellBusinessId;
+  else if (prevTx.sellBusinessId !== undefined) payload.sellBusinessId = deleteField();
+
+  const sellBatchId =
+    nextTx.sellBatchId && VALID_ID_REGEX.test(nextTx.sellBatchId)
+      ? nextTx.sellBatchId
+      : undefined;
+  if (sellBatchId) payload.sellBatchId = sellBatchId;
+  else if (prevTx.sellBatchId !== undefined) payload.sellBatchId = deleteField();
+
+  const calendarEventId =
+    nextTx.calendarEventId && VALID_ID_REGEX.test(nextTx.calendarEventId)
+      ? nextTx.calendarEventId
+      : undefined;
+  if (calendarEventId) payload.calendarEventId = calendarEventId;
+  else if (prevTx.calendarEventId !== undefined) payload.calendarEventId = deleteField();
 
   return payload;
 }
@@ -1123,6 +1460,9 @@ function buildCardCreateDoc(userId: string, card: UserCard) {
     ...(sDay !== undefined ? { statementDay: sDay } : {}),
     ...(dDay !== undefined ? { dueDay: dDay } : {}),
     ...(linkedAppId ? { linkedAppId } : {}),
+    ...(typeof card.cashflowSyncEnabled === 'boolean'
+      ? { cashflowSyncEnabled: card.cashflowSyncEnabled }
+      : {}),
     createdAt: Number.isFinite(card.createdAt) && card.createdAt >= 0 ? card.createdAt : Date.now(),
     serverCreatedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1175,6 +1515,12 @@ function buildCardUpdateDoc(prevCard: UserCard, nextCard: UserCard) {
       : undefined;
   if (linkedAppId) payload.linkedAppId = linkedAppId;
   else if (prevCard.linkedAppId !== undefined) payload.linkedAppId = deleteField();
+
+  if (typeof nextCard.cashflowSyncEnabled === 'boolean') {
+    payload.cashflowSyncEnabled = nextCard.cashflowSyncEnabled;
+  } else if (prevCard.cashflowSyncEnabled !== undefined) {
+    payload.cashflowSyncEnabled = deleteField();
+  }
 
   return payload;
 }
@@ -1407,6 +1753,47 @@ function buildFinanceTxCreateDoc(userId: string, ft: FinanceBankTransaction) {
     ...(dueDate ? { dueDate } : {}),
     ...(ft.hidden === true ? { hidden: true } : {}),
     ...(linkedCashflowTxId ? { linkedCashflowTxId } : {}),
+    ...(ft.installmentGroupId && VALID_ID_REGEX.test(ft.installmentGroupId)
+      ? { installmentGroupId: ft.installmentGroupId }
+      : {}),
+    ...(typeof ft.installmentIndex === 'number' &&
+    Number.isFinite(ft.installmentIndex) &&
+    ft.installmentIndex >= 1 &&
+    ft.installmentIndex <= 600
+      ? { installmentIndex: Math.round(ft.installmentIndex) }
+      : {}),
+    ...(typeof ft.installmentTerms === 'number' &&
+    Number.isFinite(ft.installmentTerms) &&
+    ft.installmentTerms >= 1 &&
+    ft.installmentTerms <= 600
+      ? { installmentTerms: Math.round(ft.installmentTerms) }
+      : {}),
+    ...(typeof ft.interestPct === 'number' &&
+    Number.isFinite(ft.interestPct) &&
+    ft.interestPct >= 0
+      ? { interestPct: ft.interestPct }
+      : {}),
+    ...(typeof ft.principalAmount === 'number' &&
+    Number.isFinite(ft.principalAmount) &&
+    ft.principalAmount >= 0
+      ? { principalAmount: ft.principalAmount }
+      : {}),
+    ...(ft.businessLoanId && VALID_ID_REGEX.test(ft.businessLoanId)
+      ? { businessLoanId: ft.businessLoanId }
+      : {}),
+    ...(ft.sellBusinessId && VALID_ID_REGEX.test(ft.sellBusinessId)
+      ? { sellBusinessId: ft.sellBusinessId }
+      : {}),
+    ...(ft.sellBatchId && VALID_ID_REGEX.test(ft.sellBatchId)
+      ? { sellBatchId: ft.sellBatchId }
+      : {}),
+    ...(ft.isCashLoan === true ? { isCashLoan: true } : {}),
+    ...(ft.cashLoanDepositBankId && VALID_ID_REGEX.test(ft.cashLoanDepositBankId)
+      ? { cashLoanDepositBankId: ft.cashLoanDepositBankId }
+      : {}),
+    ...(ft.cashLoanInflowTxId && VALID_ID_REGEX.test(ft.cashLoanInflowTxId)
+      ? { cashLoanInflowTxId: ft.cashLoanInflowTxId }
+      : {}),
     createdAt: Number.isFinite(ft.createdAt) && ft.createdAt >= 0 ? ft.createdAt : Date.now(),
     serverCreatedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1491,7 +1878,279 @@ function buildFinanceTxUpdateDoc(
   if (linkedCashflowTxId) payload.linkedCashflowTxId = linkedCashflowTxId;
   else if (prevFt.linkedCashflowTxId !== undefined) payload.linkedCashflowTxId = deleteField();
 
+  const installmentGroupId =
+    nextFt.installmentGroupId && VALID_ID_REGEX.test(nextFt.installmentGroupId)
+      ? nextFt.installmentGroupId
+      : undefined;
+  if (installmentGroupId) payload.installmentGroupId = installmentGroupId;
+  else if (prevFt.installmentGroupId !== undefined) payload.installmentGroupId = deleteField();
+
+  const installmentIndex =
+    typeof nextFt.installmentIndex === 'number' &&
+    Number.isFinite(nextFt.installmentIndex) &&
+    nextFt.installmentIndex >= 1 &&
+    nextFt.installmentIndex <= 600
+      ? Math.round(nextFt.installmentIndex)
+      : undefined;
+  if (installmentIndex !== undefined) payload.installmentIndex = installmentIndex;
+  else if (prevFt.installmentIndex !== undefined) payload.installmentIndex = deleteField();
+
+  const installmentTerms =
+    typeof nextFt.installmentTerms === 'number' &&
+    Number.isFinite(nextFt.installmentTerms) &&
+    nextFt.installmentTerms >= 1 &&
+    nextFt.installmentTerms <= 600
+      ? Math.round(nextFt.installmentTerms)
+      : undefined;
+  if (installmentTerms !== undefined) payload.installmentTerms = installmentTerms;
+  else if (prevFt.installmentTerms !== undefined) payload.installmentTerms = deleteField();
+
+  const interestPct =
+    typeof nextFt.interestPct === 'number' &&
+    Number.isFinite(nextFt.interestPct) &&
+    nextFt.interestPct >= 0
+      ? nextFt.interestPct
+      : undefined;
+  if (interestPct !== undefined) payload.interestPct = interestPct;
+  else if (prevFt.interestPct !== undefined) payload.interestPct = deleteField();
+
+  const principalAmount =
+    typeof nextFt.principalAmount === 'number' &&
+    Number.isFinite(nextFt.principalAmount) &&
+    nextFt.principalAmount >= 0
+      ? nextFt.principalAmount
+      : undefined;
+  if (principalAmount !== undefined) payload.principalAmount = principalAmount;
+  else if (prevFt.principalAmount !== undefined) payload.principalAmount = deleteField();
+
+  const businessLoanId =
+    nextFt.businessLoanId && VALID_ID_REGEX.test(nextFt.businessLoanId)
+      ? nextFt.businessLoanId
+      : undefined;
+  if (businessLoanId) payload.businessLoanId = businessLoanId;
+  else if (prevFt.businessLoanId !== undefined) payload.businessLoanId = deleteField();
+
+  const sellBusinessId =
+    nextFt.sellBusinessId && VALID_ID_REGEX.test(nextFt.sellBusinessId)
+      ? nextFt.sellBusinessId
+      : undefined;
+  if (sellBusinessId) payload.sellBusinessId = sellBusinessId;
+  else if (prevFt.sellBusinessId !== undefined) payload.sellBusinessId = deleteField();
+
+  const sellBatchId =
+    nextFt.sellBatchId && VALID_ID_REGEX.test(nextFt.sellBatchId)
+      ? nextFt.sellBatchId
+      : undefined;
+  if (sellBatchId) payload.sellBatchId = sellBatchId;
+  else if (prevFt.sellBatchId !== undefined) payload.sellBatchId = deleteField();
+
+  if (nextFt.isCashLoan === true) payload.isCashLoan = true;
+  else if (prevFt.isCashLoan !== undefined) payload.isCashLoan = deleteField();
+
+  const cashLoanDepositBankId =
+    nextFt.cashLoanDepositBankId && VALID_ID_REGEX.test(nextFt.cashLoanDepositBankId)
+      ? nextFt.cashLoanDepositBankId
+      : undefined;
+  if (cashLoanDepositBankId) payload.cashLoanDepositBankId = cashLoanDepositBankId;
+  else if (prevFt.cashLoanDepositBankId !== undefined)
+    payload.cashLoanDepositBankId = deleteField();
+
+  const cashLoanInflowTxId =
+    nextFt.cashLoanInflowTxId && VALID_ID_REGEX.test(nextFt.cashLoanInflowTxId)
+      ? nextFt.cashLoanInflowTxId
+      : undefined;
+  if (cashLoanInflowTxId) payload.cashLoanInflowTxId = cashLoanInflowTxId;
+  else if (prevFt.cashLoanInflowTxId !== undefined) payload.cashLoanInflowTxId = deleteField();
+
   return payload;
+}
+
+function stripUndefinedDeep<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function buildBusinessLoanCreateDoc(userId: string, loan: BusinessLoanRecord) {
+  return {
+    userId,
+    id: ensureValidId(loan.id),
+    borrowerFriendId: ensureValidId(loan.borrowerFriendId),
+    name: (loan.name.trim() || 'Business Loan').slice(0, 120),
+    principalAmount: Math.max(0, Number.isFinite(loan.principalAmount) ? loan.principalAmount : 0),
+    happeningDate: isValidDateKey(loan.happeningDate) ? loan.happeningDate : '1970-01-01',
+    fundingSourceKind: loan.fundingSourceKind === 'app' ? 'app' : 'card',
+    fundingSourceId: ensureValidId(loan.fundingSourceId),
+    cardInterestPct: Math.max(0, Number.isFinite(loan.cardInterestPct) ? loan.cardInterestPct : 0),
+    profitInterestPct: Math.max(
+      0,
+      Number.isFinite(loan.profitInterestPct) ? loan.profitInterestPct : 0
+    ),
+    terms: Math.max(1, Math.min(60, Math.round(Number(loan.terms) || 1))),
+    createdAt: Number.isFinite(loan.createdAt) && loan.createdAt >= 0 ? loan.createdAt : Date.now(),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildBusinessLoanUpdateDoc(loan: BusinessLoanRecord) {
+  return {
+    borrowerFriendId: ensureValidId(loan.borrowerFriendId),
+    name: (loan.name.trim() || 'Business Loan').slice(0, 120),
+    principalAmount: Math.max(0, Number.isFinite(loan.principalAmount) ? loan.principalAmount : 0),
+    happeningDate: isValidDateKey(loan.happeningDate) ? loan.happeningDate : '1970-01-01',
+    fundingSourceKind: loan.fundingSourceKind === 'app' ? 'app' : 'card',
+    fundingSourceId: ensureValidId(loan.fundingSourceId),
+    cardInterestPct: Math.max(0, Number.isFinite(loan.cardInterestPct) ? loan.cardInterestPct : 0),
+    profitInterestPct: Math.max(
+      0,
+      Number.isFinite(loan.profitInterestPct) ? loan.profitInterestPct : 0
+    ),
+    terms: Math.max(1, Math.min(60, Math.round(Number(loan.terms) || 1))),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildSellBusinessCreateDoc(userId: string, biz: SellBusinessRecord) {
+  const batches = stripUndefinedDeep((Array.isArray(biz.batches) ? biz.batches : []).slice(0, 200));
+  const sales = Array.isArray(biz.sales)
+    ? stripUndefinedDeep(biz.sales.slice(0, 500))
+    : undefined;
+  return {
+    userId,
+    id: ensureValidId(biz.id),
+    name: (biz.name.trim() || 'Sell Business').slice(0, 120),
+    batches,
+    ...(sales && sales.length > 0 ? { sales } : {}),
+    createdAt: Number.isFinite(biz.createdAt) && biz.createdAt >= 0 ? biz.createdAt : Date.now(),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildSellBusinessUpdateDoc(prevBiz: SellBusinessRecord, nextBiz: SellBusinessRecord) {
+  const batches = stripUndefinedDeep(
+    (Array.isArray(nextBiz.batches) ? nextBiz.batches : []).slice(0, 200)
+  );
+  const sales = Array.isArray(nextBiz.sales)
+    ? stripUndefinedDeep(nextBiz.sales.slice(0, 500))
+    : undefined;
+  const payload: Record<string, unknown | FieldValue> = {
+    name: (nextBiz.name.trim() || 'Sell Business').slice(0, 120),
+    batches,
+    updatedAt: serverTimestamp(),
+  };
+  if (sales && sales.length > 0) {
+    payload.sales = sales;
+  } else if (prevBiz.sales !== undefined) {
+    payload.sales = deleteField();
+  }
+  return payload;
+}
+
+const VALID_TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function buildCalendarEventCreateDoc(userId: string, ev: CalendarEvent) {
+  const time = ev.time && VALID_TIME_REGEX.test(ev.time.trim()) ? ev.time.trim() : undefined;
+  const notes = ev.notes?.trim().slice(0, 500);
+  const sourceKind =
+    ev.sourceKind === 'app' || ev.sourceKind === 'category' || ev.sourceKind === 'friend'
+      ? ev.sourceKind
+      : undefined;
+  const sourceId =
+    sourceKind && ev.sourceId && VALID_ID_REGEX.test(ev.sourceId) ? ev.sourceId : undefined;
+  const txType = ev.txType === 'inflow' || ev.txType === 'outflow' ? ev.txType : undefined;
+  const amount =
+    typeof ev.amount === 'number' && Number.isFinite(ev.amount) && ev.amount >= 0
+      ? ev.amount
+      : undefined;
+  return {
+    userId,
+    id: ensureValidId(ev.id),
+    date: isValidDateKey(ev.date) ? ev.date : '1970-01-01',
+    title: (ev.title.trim() || 'Event').slice(0, 160),
+    ...(time ? { time } : {}),
+    ...(notes ? { notes } : {}),
+    ...(ev.reflectInCashflow === true ? { reflectInCashflow: true } : {}),
+    ...(txType ? { txType } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    ...(sourceKind && sourceId ? { sourceKind, sourceId } : {}),
+    createdAt: Number.isFinite(ev.createdAt) && ev.createdAt >= 0 ? ev.createdAt : Date.now(),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildCalendarEventUpdateDoc(prevEv: CalendarEvent, nextEv: CalendarEvent) {
+  const time = nextEv.time && VALID_TIME_REGEX.test(nextEv.time.trim()) ? nextEv.time.trim() : undefined;
+  const notes = nextEv.notes?.trim().slice(0, 500);
+  const sourceKind =
+    nextEv.sourceKind === 'app' || nextEv.sourceKind === 'category' || nextEv.sourceKind === 'friend'
+      ? nextEv.sourceKind
+      : undefined;
+  const sourceId =
+    sourceKind && nextEv.sourceId && VALID_ID_REGEX.test(nextEv.sourceId)
+      ? nextEv.sourceId
+      : undefined;
+  const txType =
+    nextEv.txType === 'inflow' || nextEv.txType === 'outflow' ? nextEv.txType : undefined;
+  const amount =
+    typeof nextEv.amount === 'number' && Number.isFinite(nextEv.amount) && nextEv.amount >= 0
+      ? nextEv.amount
+      : undefined;
+
+  const payload: Record<string, unknown | FieldValue> = {
+    date: isValidDateKey(nextEv.date) ? nextEv.date : '1970-01-01',
+    title: (nextEv.title.trim() || 'Event').slice(0, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (time) payload.time = time;
+  else if (prevEv.time !== undefined) payload.time = deleteField();
+
+  if (notes) payload.notes = notes;
+  else if (prevEv.notes !== undefined) payload.notes = deleteField();
+
+  if (nextEv.reflectInCashflow === true) payload.reflectInCashflow = true;
+  else if (prevEv.reflectInCashflow !== undefined) payload.reflectInCashflow = deleteField();
+
+  if (txType) payload.txType = txType;
+  else if (prevEv.txType !== undefined) payload.txType = deleteField();
+
+  if (amount !== undefined) payload.amount = amount;
+  else if (prevEv.amount !== undefined) payload.amount = deleteField();
+
+  if (sourceKind && sourceId) {
+    payload.sourceKind = sourceKind;
+    payload.sourceId = sourceId;
+  } else {
+    if (prevEv.sourceKind !== undefined) payload.sourceKind = deleteField();
+    if (prevEv.sourceId !== undefined) payload.sourceId = deleteField();
+  }
+
+  return payload;
+}
+
+function buildDeficitBankTxCreateDoc(userId: string, dtx: DeficitBankTransaction) {
+  return {
+    userId,
+    id: ensureValidId(dtx.id),
+    date: isValidDateKey(dtx.date) ? dtx.date : '1970-01-01',
+    type: dtx.type === 'outflow' ? 'outflow' : 'inflow',
+    amount: Math.max(0, Number.isFinite(dtx.amount) ? dtx.amount : 0),
+    description: (dtx.description.trim() || 'Deficit Bank').slice(0, 200),
+    createdAt: Number.isFinite(dtx.createdAt) && dtx.createdAt >= 0 ? dtx.createdAt : Date.now(),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildDeficitBankTxUpdateDoc(dtx: DeficitBankTransaction) {
+  return {
+    date: isValidDateKey(dtx.date) ? dtx.date : '1970-01-01',
+    type: dtx.type === 'outflow' ? 'outflow' : 'inflow',
+    amount: Math.max(0, Number.isFinite(dtx.amount) ? dtx.amount : 0),
+    description: (dtx.description.trim() || 'Deficit Bank').slice(0, 200),
+    updatedAt: serverTimestamp(),
+  };
 }
 
 type BatchOp =
@@ -1559,6 +2218,10 @@ export async function syncLedgerChangesToFirestore(
         ...(nextRoot.defaultSavingsAppId
           ? { defaultSavingsAppId: nextRoot.defaultSavingsAppId }
           : {}),
+        automationsEnabled: nextRoot.automationsEnabled,
+        cardsCashflowSyncEnabled: nextRoot.cardsCashflowSyncEnabled,
+        businessLoanEnabled: nextRoot.businessLoanEnabled,
+        calendarEnabled: nextRoot.calendarEnabled,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1574,6 +2237,10 @@ export async function syncLedgerChangesToFirestore(
       startingDates: nextRoot.startingDates,
       suppressedSalaryMonths: nextRoot.suppressedSalaryMonths,
       suppressedAutomationSlots: nextRoot.suppressedAutomationSlots,
+      automationsEnabled: nextRoot.automationsEnabled,
+      cardsCashflowSyncEnabled: nextRoot.cardsCashflowSyncEnabled,
+      businessLoanEnabled: nextRoot.businessLoanEnabled,
+      calendarEnabled: nextRoot.calendarEnabled,
       updatedAt: serverTimestamp(),
     };
     if (nextRoot.rootDate) {
@@ -1754,8 +2421,74 @@ export async function syncLedgerChangesToFirestore(
     }
   }
 
-  // 6. Admin-only Cards diff
-  if (isWhitelistedAdminEmail(auth.currentUser?.email ?? email)) {
+  // 5b. Calendar Events diff
+  const prevCalMap = new Map((prevState.calendarEvents ?? []).map((e) => [e.id, e]));
+  const nextCalMap = new Map((nextState.calendarEvents ?? []).map((e) => [e.id, e]));
+  for (const [id] of prevCalMap) {
+    if (!nextCalMap.has(id)) {
+      ops.push({
+        kind: 'delete',
+        ref: doc(db, 'users', userId, 'calendarEvents', id),
+        path: `users/${userId}/calendarEvents/${id}`,
+      });
+    }
+  }
+  for (const [id, nextEv] of nextCalMap) {
+    const prevEv = prevCalMap.get(id);
+    if (!prevEv) {
+      ops.push({
+        kind: 'set',
+        ref: doc(db, 'users', userId, 'calendarEvents', id),
+        data: buildCalendarEventCreateDoc(userId, nextEv),
+        path: `users/${userId}/calendarEvents/${id}`,
+      });
+    } else if (JSON.stringify(prevEv) !== JSON.stringify(nextEv)) {
+      ops.push({
+        kind: 'update',
+        ref: doc(db, 'users', userId, 'calendarEvents', id),
+        data: buildCalendarEventUpdateDoc(prevEv, nextEv),
+        path: `users/${userId}/calendarEvents/${id}`,
+      });
+    }
+  }
+
+  // 5c. Deficit Bank Transactions diff
+  const prevDefMap = new Map((prevState.deficitBankTransactions ?? []).map((d) => [d.id, d]));
+  const nextDefMap = new Map((nextState.deficitBankTransactions ?? []).map((d) => [d.id, d]));
+  for (const [id] of prevDefMap) {
+    if (!nextDefMap.has(id)) {
+      ops.push({
+        kind: 'delete',
+        ref: doc(db, 'users', userId, 'deficitBankTransactions', id),
+        path: `users/${userId}/deficitBankTransactions/${id}`,
+      });
+    }
+  }
+  for (const [id, nextDtx] of nextDefMap) {
+    const prevDtx = prevDefMap.get(id);
+    if (!prevDtx) {
+      ops.push({
+        kind: 'set',
+        ref: doc(db, 'users', userId, 'deficitBankTransactions', id),
+        data: buildDeficitBankTxCreateDoc(userId, nextDtx),
+        path: `users/${userId}/deficitBankTransactions/${id}`,
+      });
+    } else if (JSON.stringify(prevDtx) !== JSON.stringify(nextDtx)) {
+      ops.push({
+        kind: 'update',
+        ref: doc(db, 'users', userId, 'deficitBankTransactions', id),
+        data: buildDeficitBankTxUpdateDoc(nextDtx),
+        path: `users/${userId}/deficitBankTransactions/${id}`,
+      });
+    }
+  }
+
+  // 6. Admin-only collections diff (requires verified whitelisted admin token)
+  const canWriteAdminCollections =
+    Boolean(auth.currentUser?.emailVerified) &&
+    isWhitelistedAdminEmail(auth.currentUser?.email ?? email);
+
+  if (canWriteAdminCollections) {
     const prevCardMap = new Map((prevState.cards ?? []).map((c) => [c.id, c]));
     const nextCardMap = new Map((nextState.cards ?? []).map((c) => [c.id, c]));
     for (const [id] of prevCardMap) {
@@ -1847,11 +2580,82 @@ export async function syncLedgerChangesToFirestore(
         });
       }
     }
+
+    // 9. Admin-only Business Loans diff
+    const prevBizLoanMap = new Map((prevState.businessLoans ?? []).map((b) => [b.id, b]));
+    const nextBizLoanMap = new Map((nextState.businessLoans ?? []).map((b) => [b.id, b]));
+    for (const [id] of prevBizLoanMap) {
+      if (!nextBizLoanMap.has(id)) {
+        ops.push({
+          kind: 'delete',
+          ref: doc(db, 'users', userId, 'businessLoans', id),
+          path: `users/${userId}/businessLoans/${id}`,
+        });
+      }
+    }
+    for (const [id, nextLoan] of nextBizLoanMap) {
+      const prevLoan = prevBizLoanMap.get(id);
+      if (!prevLoan) {
+        ops.push({
+          kind: 'set',
+          ref: doc(db, 'users', userId, 'businessLoans', id),
+          data: buildBusinessLoanCreateDoc(userId, nextLoan),
+          path: `users/${userId}/businessLoans/${id}`,
+        });
+      } else if (JSON.stringify(prevLoan) !== JSON.stringify(nextLoan)) {
+        ops.push({
+          kind: 'update',
+          ref: doc(db, 'users', userId, 'businessLoans', id),
+          data: buildBusinessLoanUpdateDoc(nextLoan),
+          path: `users/${userId}/businessLoans/${id}`,
+        });
+      }
+    }
+
+    // 10. Admin-only Sell Businesses diff
+    const prevSellMap = new Map((prevState.sellBusinesses ?? []).map((s) => [s.id, s]));
+    const nextSellMap = new Map((nextState.sellBusinesses ?? []).map((s) => [s.id, s]));
+    for (const [id] of prevSellMap) {
+      if (!nextSellMap.has(id)) {
+        ops.push({
+          kind: 'delete',
+          ref: doc(db, 'users', userId, 'sellBusinesses', id),
+          path: `users/${userId}/sellBusinesses/${id}`,
+        });
+      }
+    }
+    for (const [id, nextSell] of nextSellMap) {
+      const prevSell = prevSellMap.get(id);
+      if (!prevSell) {
+        ops.push({
+          kind: 'set',
+          ref: doc(db, 'users', userId, 'sellBusinesses', id),
+          data: buildSellBusinessCreateDoc(userId, nextSell),
+          path: `users/${userId}/sellBusinesses/${id}`,
+        });
+      } else if (JSON.stringify(prevSell) !== JSON.stringify(nextSell)) {
+        ops.push({
+          kind: 'update',
+          ref: doc(db, 'users', userId, 'sellBusinesses', id),
+          data: buildSellBusinessUpdateDoc(prevSell, nextSell),
+          path: `users/${userId}/sellBusinesses/${id}`,
+        });
+      }
+    }
   }
 
   if (ops.length > 0) {
     await commitOpsInBatches(ops);
   }
+}
+
+export async function pushFullLedgerToFirestore(
+  userId: string,
+  email: string,
+  nextState: LedgerState
+): Promise<void> {
+  const remote = await loadUserLedgerOnce(userId);
+  await syncLedgerChangesToFirestore(userId, email, remote.state, nextState);
 }
 
 export async function resetUserLedgerInFirestore(
@@ -1868,6 +2672,8 @@ const USER_SUBCOLLECTIONS = [
   'apps',
   'categories',
   'friends',
+  'calendarEvents',
+  'deficitBankTransactions',
 ] as const;
 
 export async function deleteAllUserDataFromFirestore(
@@ -1908,7 +2714,7 @@ export async function deleteAllUserDataFromFirestore(
       let snap;
       try {
         snap = await getDocs(
-          query(collection(db, 'users', userId, subcol), where('userId', '==', userId))
+          query(collection(db, 'users', userId, subcol), where('userId', '==', userId), limit(2000))
         );
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, subcolPath);
@@ -1926,21 +2732,29 @@ export async function deleteAllUserDataFromFirestore(
     }
   }
 
-  // 1.5 Collect adminNotes and cards subcollection documents if this account is a whitelisted admin
+  // 1.5 Collect admin subcollection documents if this account is a verified whitelisted admin
   const rawRootEmail = rootExists
     ? (rootSnap?.data() as { email?: unknown } | undefined)?.email
     : undefined;
   if (
     rootExists &&
+    Boolean(auth.currentUser?.emailVerified) &&
     typeof rawRootEmail === 'string' &&
     isWhitelistedAdminEmail(rawRootEmail)
   ) {
-    for (const adminSubcol of ['adminNotes', 'cards', 'automations', 'financeTransactions'] as const) {
+    for (const adminSubcol of [
+      'adminNotes',
+      'cards',
+      'automations',
+      'financeTransactions',
+      'businessLoans',
+      'sellBusinesses',
+    ] as const) {
       const adminSubPath = `users/${userId}/${adminSubcol}`;
       let adminSnap;
       try {
         adminSnap = await getDocs(
-          query(collection(db, 'users', userId, adminSubcol), where('userId', '==', userId))
+          query(collection(db, 'users', userId, adminSubcol), where('userId', '==', userId), limit(2000))
         );
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, adminSubPath);

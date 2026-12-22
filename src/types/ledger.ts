@@ -311,10 +311,36 @@ export interface SellBusinessBatch {
   updatedAt?: number;
 }
 
+export interface SellBusinessSale {
+  id: string;
+  /** Buyer friend ID from state.friends */
+  buyerFriendId: string;
+  /** Snapshot of buyer name in case friend is later deleted */
+  buyerName: string;
+  /** Batch ID containing the sold item */
+  batchId: string;
+  /** Item ID within that batch */
+  itemId: string;
+  /** Snapshot of item name */
+  itemName: string;
+  /** Snapshot of item logo */
+  itemLogoId: SellItemLogoId;
+  /** Integer quantity sold (>= 1) */
+  quantity: number;
+  /** Unit retail cost snapshot for realized profit display */
+  unitRetailPrice: number;
+  /** Total sale amount input/confirmed by user in PHP (>= 0) */
+  amount: number;
+  /** Transaction date in YYYY-MM-DD */
+  date: string;
+  createdAt: number;
+}
+
 export interface SellBusinessRecord {
   id: string;
   name: string;
   batches: SellBusinessBatch[];
+  sales?: SellBusinessSale[];
   createdAt: number;
   updatedAt?: number;
 }

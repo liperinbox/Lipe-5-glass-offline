@@ -14,9 +14,12 @@ import {
   Package,
   Plus,
   Receipt,
+  ShoppingCart,
   Store,
   Trash2,
+  TrendingUp,
   Truck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -24,9 +27,11 @@ import {
   SellBusinessBatch,
   SellBusinessItem,
   SellBusinessRecord,
+  SellBusinessSale,
   SellItemLogoId,
   Transaction,
   UserCard,
+  UserFriend,
 } from '../types/ledger';
 import {
   MiniCardArtwork,
@@ -35,6 +40,7 @@ import {
 } from '../utils/cardManagement';
 import { formatPeso, parseNumericInput } from '../utils/currency';
 import { isValidDateKey } from '../utils/date';
+import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import {
@@ -48,10 +54,12 @@ import {
   getSellItemLogoOption,
 } from '../utils/sellItemLogos';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { FriendModal } from './FriendModal';
 
 interface SellBusinessSectionProps {
   business: SellBusinessRecord;
   creditCards: UserCard[];
+  friends: UserFriend[];
   transactions: Transaction[];
   financeTransactions: FinanceBankTransaction[];
   todayKey: string;
@@ -60,6 +68,7 @@ interface SellBusinessSectionProps {
   onToggleMinimize: () => void;
   onSaveBusiness: (business: SellBusinessRecord) => void;
   onDeleteBusiness: (businessId: string) => void;
+  onSaveFriend: (friend: UserFriend) => void;
   onOpenCardsModal: (focusCardId?: string | null) => void;
 }
 
@@ -97,6 +106,7 @@ function formatSignedPeso(val: number): string {
 export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   business,
   creditCards,
+  friends,
   transactions,
   financeTransactions,
   todayKey,
@@ -105,6 +115,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   onToggleMinimize,
   onSaveBusiness,
   onDeleteBusiness,
+  onSaveFriend,
   onOpenCardsModal,
 }) => {
   // Rename state
@@ -121,6 +132,20 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   const [openLogoPickerItemId, setOpenLogoPickerItemId] = useState<string | null>(null);
   const [buyFormError, setBuyFormError] = useState<string | null>(null);
 
+  // Inventory & Sales modal state
+  const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
+  const [salesModalOpen, setSalesModalOpen] = useState(false);
+
+  // Sell Now (Digital POS) modal state
+  const [sellModalOpen, setSellModalOpen] = useState(false);
+  const [saleBuyerFriendId, setSaleBuyerFriendId] = useState<string>('');
+  const [saleInventoryKey, setSaleInventoryKey] = useState<string>('');
+  const [saleQuantityStr, setSaleQuantityStr] = useState<string>('1');
+  const [saleAmountStr, setSaleAmountStr] = useState<string>('');
+  const [saleDate, setSaleDate] = useState<string>(todayKey);
+  const [saleFormError, setSaleFormError] = useState<string | null>(null);
+  const [buyerFriendModalOpen, setBuyerFriendModalOpen] = useState(false);
+
   // Transaction Records modal state
   const [recordsModalOpen, setRecordsModalOpen] = useState(false);
   const [selectedRecordBatchId, setSelectedRecordBatchId] = useState<string | null>(null);
@@ -128,13 +153,63 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   // Delete confirmations
   const [confirmDeleteBusinessOpen, setConfirmDeleteBusinessOpen] = useState(false);
   const [pendingDeleteBatch, setPendingDeleteBatch] = useState<SellBusinessBatch | null>(null);
+  const [pendingDeleteSale, setPendingDeleteSale] = useState<SellBusinessSale | null>(null);
 
   const cardMap = useMemo(
     () => new Map(creditCards.map((c) => [c.id, c])),
     [creditCards]
   );
 
+  const friendMap = useMemo(
+    () => new Map(friends.map((f) => [f.id, f])),
+    [friends]
+  );
+
   const summary = useMemo(() => computeSellBusinessMetrics(business), [business]);
+
+  const sales = business.sales ?? [];
+
+  const sortedSalesDesc = useMemo(
+    () =>
+      [...sales].sort((a, b) =>
+        a.date !== b.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt
+      ),
+    [sales]
+  );
+
+  const soldQtyByItemKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of sales) {
+      const key = `${s.batchId}::${s.itemId}`;
+      map.set(key, (map.get(key) ?? 0) + Math.max(1, Math.round(Number(s.quantity) || 1)));
+    }
+    return map;
+  }, [sales]);
+
+  const salesSummary = useMemo(() => {
+    let totalSalesRevenue = 0;
+    let totalSoldCapital = 0;
+    let totalItemsSold = 0;
+
+    for (const s of sales) {
+      const qty = Math.max(1, Math.round(Number(s.quantity) || 1));
+      const amt = Number(s.amount) || 0;
+      const capital = roundPeso((Number(s.unitRetailPrice) || 0) * qty);
+      totalSalesRevenue = roundPeso(totalSalesRevenue + amt);
+      totalSoldCapital = roundPeso(totalSoldCapital + capital);
+      totalItemsSold += qty;
+    }
+
+    const totalSoldProfit = roundPeso(totalSalesRevenue - totalSoldCapital);
+
+    return {
+      totalSalesRevenue,
+      totalSoldCapital,
+      totalSoldProfit,
+      totalItemsSold,
+      salesCount: sales.length,
+    };
+  }, [sales]);
 
   const sortedBatchesDesc = useMemo(
     () =>
@@ -148,25 +223,160 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
 
   const allItemsFlattened = useMemo(() => {
     const rows: Array<{
+      inventoryKey: string;
       item: SellBusinessItem;
       batch: SellBusinessBatch;
       cardName: string;
+      soldQty: number;
+      availableQty: number;
       metrics: ReturnType<typeof computeSellItemMetrics>;
     }> = [];
 
     for (const batch of sortedBatchesDesc) {
       const cardName = cardMap.get(batch.cardId)?.name ?? 'Credit Card';
       for (const item of batch.items) {
+        const inventoryKey = `${batch.id}::${item.id}`;
+        const soldQty = soldQtyByItemKey.get(inventoryKey) ?? 0;
+        const availableQty = Math.max(0, item.quantity - soldQty);
         rows.push({
+          inventoryKey,
           item,
           batch,
           cardName,
+          soldQty,
+          availableQty,
           metrics: computeSellItemMetrics(item),
         });
       }
     }
     return rows;
-  }, [sortedBatchesDesc, cardMap]);
+  }, [sortedBatchesDesc, cardMap, soldQtyByItemKey]);
+
+  const availableInventoryItems = useMemo(
+    () => allItemsFlattened.filter((row) => row.availableQty > 0),
+    [allItemsFlattened]
+  );
+
+  const totalAvailableUnits = useMemo(
+    () => allItemsFlattened.reduce((sum, row) => sum + row.availableQty, 0),
+    [allItemsFlattened]
+  );
+
+  const selectedSaleInventoryRow = useMemo(
+    () => availableInventoryItems.find((row) => row.inventoryKey === saleInventoryKey) ?? null,
+    [availableInventoryItems, saleInventoryKey]
+  );
+
+  const openSellNowModal = () => {
+    const firstAvail = availableInventoryItems[0] ?? null;
+    setSaleBuyerFriendId(friends[0]?.id ?? '');
+    setSaleInventoryKey(firstAvail ? firstAvail.inventoryKey : '');
+    setSaleQuantityStr('1');
+    setSaleAmountStr(firstAvail ? String(firstAvail.item.sellingPrice) : '');
+    setSaleDate(todayKey);
+    setSaleFormError(null);
+    setSellModalOpen(true);
+  };
+
+  const handleSelectSaleItem = (inventoryKey: string) => {
+    const row = availableInventoryItems.find((r) => r.inventoryKey === inventoryKey);
+    setSaleInventoryKey(inventoryKey);
+    setSaleQuantityStr('1');
+    if (row) {
+      setSaleAmountStr(String(roundPeso(row.item.sellingPrice)));
+    }
+    setSaleFormError(null);
+  };
+
+  const handleChangeSaleQty = (nextQtyStr: string) => {
+    setSaleQuantityStr(nextQtyStr);
+    const parsedQty = Math.floor(Number(nextQtyStr));
+    if (selectedSaleInventoryRow && Number.isFinite(parsedQty) && parsedQty >= 1) {
+      const clamped = Math.min(selectedSaleInventoryRow.availableQty, parsedQty);
+      setSaleAmountStr(String(roundPeso(selectedSaleInventoryRow.item.sellingPrice * clamped)));
+    }
+    setSaleFormError(null);
+  };
+
+  const handleAddSale = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!saleBuyerFriendId) {
+      setSaleFormError('Select a buyer from your list or add a new buyer first.');
+      return;
+    }
+    const buyer = friendMap.get(saleBuyerFriendId);
+    if (!buyer) {
+      setSaleFormError('Selected buyer could not be found. Please choose another buyer.');
+      return;
+    }
+    if (!selectedSaleInventoryRow || selectedSaleInventoryRow.availableQty <= 0) {
+      setSaleFormError('Select an available item from Inventory.');
+      return;
+    }
+
+    const qty = Math.floor(Number(saleQuantityStr));
+    if (!Number.isFinite(qty) || qty < 1) {
+      setSaleFormError('Enter a valid quantity of at least 1.');
+      return;
+    }
+    if (qty > selectedSaleInventoryRow.availableQty) {
+      setSaleFormError(
+        `Only ${selectedSaleInventoryRow.availableQty} available for "${selectedSaleInventoryRow.item.name}".`
+      );
+      return;
+    }
+
+    const parsedAmount = parseNumericInput(saleAmountStr);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setSaleFormError('Enter a valid sale amount greater than ₱0.');
+      return;
+    }
+
+    if (!isValidDateKey(saleDate)) {
+      setSaleFormError('Select a valid transaction date.');
+      return;
+    }
+
+    const now = Date.now();
+    const newSale: SellBusinessSale = {
+      id: createTransactionId(),
+      buyerFriendId: buyer.id,
+      buyerName: buyer.name,
+      batchId: selectedSaleInventoryRow.batch.id,
+      itemId: selectedSaleInventoryRow.item.id,
+      itemName: selectedSaleInventoryRow.item.name,
+      itemLogoId: selectedSaleInventoryRow.item.logoId,
+      quantity: qty,
+      unitRetailPrice: selectedSaleInventoryRow.item.retailPrice,
+      amount: roundPeso(parsedAmount),
+      date: saleDate,
+      createdAt: now,
+    };
+
+    onSaveBusiness({
+      ...business,
+      sales: [...sales, newSale],
+      updatedAt: now,
+    });
+
+    setSellModalOpen(false);
+    setSaleFormError(null);
+  };
+
+  const handleConfirmDeleteSale = () => {
+    if (!pendingDeleteSale) return;
+    const remaining = sales.filter((s) => s.id !== pendingDeleteSale.id);
+    onSaveBusiness({
+      ...business,
+      sales: remaining,
+      updatedAt: Date.now(),
+    });
+    if (remaining.length === 0) {
+      setSalesModalOpen(false);
+    }
+    setPendingDeleteSale(null);
+  };
 
   // Real-time Available Credit per credit card (excluding current batch when editing)
   const cardOptions = useMemo(() => {
@@ -642,232 +852,540 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               Inventory
             </p>
             <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-slate-900">
-              {summary.totalUnits}{' '}
+              {totalAvailableUnits}{' '}
               <span className="text-xs font-sans font-medium text-slate-400">
-                {summary.totalUnits === 1 ? 'pc' : 'pcs'} · {summary.batchCount}{' '}
-                {summary.batchCount === 1 ? 'batch' : 'batches'}
+                {sales.length > 0 ? `/ ${summary.totalUnits} avail` : summary.totalUnits === 1 ? 'pc' : 'pcs'} ·{' '}
+                {summary.batchCount} {summary.batchCount === 1 ? 'batch' : 'batches'}
               </span>
             </p>
           </div>
         </div>
 
-        {/* Action Bar + Items Sheet */}
-        <div className="p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display text-sm sm:text-base font-bold text-slate-900">
-                Items to Sell
-              </h3>
-              <p className="text-xs text-slate-500">
-                Each &ldquo;Add items to sell&rdquo; submission is saved as 1 credit transaction (batch).
-              </p>
-            </div>
+        {/* Icon-Only Quick Apps Area (Inventory, Sell Now, & Sales when a sale exists) */}
+        <div className="px-5 sm:px-6 py-4 sm:py-5">
+          <div className="flex items-start gap-5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setInventoryModalOpen(true)}
+              aria-label={`Open ${business.name} Inventory`}
+              className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
+            >
+              <span className="w-14 h-14 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] shadow-[0_6px_16px_-6px_rgba(161,122,12,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                <Package className="w-6 h-6" strokeWidth={2} />
+              </span>
+              <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                Inventory
+              </span>
+            </button>
 
             <button
               type="button"
-              onClick={openNewBuyItemsModal}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={openSellNowModal}
+              aria-label={`Open ${business.name} Sell Now POS`}
+              className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
             >
-              <Plus className="w-4 h-4" strokeWidth={2.5} />
-              Add items to sell
+              <span className="w-14 h-14 rounded-2xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] shadow-[0_6px_16px_-6px_rgba(22,163,74,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                <ShoppingCart className="w-6 h-6" strokeWidth={2} />
+              </span>
+              <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                Sell Now
+              </span>
             </button>
+
+            {sortedSalesDesc.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSalesModalOpen(true)}
+                aria-label={`Open ${business.name} Sales`}
+                className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
+              >
+                <span className="w-14 h-14 rounded-2xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] shadow-[0_6px_16px_-6px_rgba(2,132,199,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                  <TrendingUp className="w-6 h-6" strokeWidth={2} />
+                </span>
+                <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                  Sales
+                </span>
+              </button>
+            )}
           </div>
+        </div>
+      </div>
 
-          {/* All Saved Items List */}
-          {allItemsFlattened.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-white/55 px-5 py-8 text-center space-y-2">
-              <div className="w-11 h-11 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] mx-auto flex items-center justify-center">
-                <Package className="w-5 h-5" />
-              </div>
-              <p className="text-sm font-semibold text-slate-700">No items added yet</p>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Click <strong>Add items to sell</strong> to record your first Buy Items batch using your available credit.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-slate-200/85 bg-white/80 overflow-hidden">
-              {/* Desktop Header */}
-              <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
-                <span>Item</span>
-                <span className="text-right">Qty</span>
-                <span className="text-right">Retail Price</span>
-                <span className="text-right">Selling Price</span>
-                <span className="text-right">Profit</span>
+      {/* SALES MODAL (Header KPIs: Total Profit, Total Capital, Total Sales, Items Sold + Sold Items List) */}
+      <AnimatePresence>
+        {salesModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSalesModalOpen(false)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.18 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${business.name} Sales`}
+              className="relative z-10 w-full max-w-3xl max-h-[88vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
+            >
+              {/* Sales Modal Header */}
+              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] flex items-center justify-center shrink-0">
+                    <TrendingUp className="w-5 h-5" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                      Sales
+                    </h3>
+                    <p className="text-xs text-slate-500 truncate">
+                      {business.name} · Sold Items &amp; Profit Summary
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSalesModalOpen(false)}
+                  aria-label="Close Sales window"
+                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              <div className="divide-y divide-slate-200/70">
-                {allItemsFlattened.map(({ item, batch, cardName, metrics }) => (
-                  <div
-                    key={`${batch.id}_${item.id}`}
-                    className="px-4 py-3 hover:bg-slate-50/70 transition-colors"
+              {/* Sales Summary Header Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 divide-x divide-slate-200/80 bg-white/95 border-b border-slate-200/80 shrink-0">
+                <div className="px-4 sm:px-5 py-3.5">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                    Total Profit
+                  </p>
+                  <p
+                    className={`mt-1 font-mono tabular-nums text-base sm:text-lg font-bold ${
+                      salesSummary.totalSoldProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                    }`}
                   >
-                    {/* Desktop Row */}
-                    <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 items-center">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <SellItemLogoBadge logoId={item.logoId} />
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 truncate">
-                            {item.name}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRecordBatchId(batch.id);
-                              setRecordsModalOpen(true);
-                            }}
-                            className="text-[11px] text-slate-500 hover:text-[#0284C7] transition-colors cursor-pointer truncate block text-left"
-                          >
-                            Batch #{batch.batchNumber} · {formatShortDueDate(batch.purchaseDate)} ·{' '}
-                            {cardName}
-                          </button>
-                        </div>
-                      </div>
+                    {formatSignedPeso(salesSummary.totalSoldProfit)}
+                  </p>
+                </div>
 
-                      <div className="text-right font-mono tabular-nums text-sm font-semibold text-slate-700">
-                        ×{item.quantity}
-                      </div>
+                <div className="px-4 sm:px-5 py-3.5">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                    Total Capital
+                  </p>
+                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900">
+                    {formatPeso(salesSummary.totalSoldCapital)}
+                  </p>
+                </div>
 
-                      <div className="text-right font-mono tabular-nums">
-                        <p className="text-sm font-semibold text-slate-800">
-                          {formatPeso(item.retailPrice)}
-                        </p>
-                        {item.quantity > 1 && (
-                          <p className="text-[10.5px] text-slate-400">
-                            {formatPeso(metrics.retailTotal)} total
-                          </p>
-                        )}
-                      </div>
+                <div className="px-4 sm:px-5 py-3.5">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                    Total Sales
+                  </p>
+                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-[#0284C7]">
+                    {formatPeso(salesSummary.totalSalesRevenue)}
+                  </p>
+                </div>
 
-                      <div className="text-right font-mono tabular-nums">
-                        <p className="text-sm font-semibold text-[#0284C7]">
-                          {formatPeso(item.sellingPrice)}
-                        </p>
-                        {item.quantity > 1 && (
-                          <p className="text-[10.5px] text-slate-400">
-                            {formatPeso(metrics.sellingTotal)} total
-                          </p>
-                        )}
-                      </div>
+                <div className="px-4 sm:px-5 py-3.5">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                    Items Sold
+                  </p>
+                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900">
+                    {salesSummary.totalItemsSold}{' '}
+                    <span className="text-xs font-sans font-medium text-slate-400">
+                      {salesSummary.totalItemsSold === 1 ? 'pc' : 'pcs'} · {salesSummary.salesCount}{' '}
+                      {salesSummary.salesCount === 1 ? 'sale' : 'sales'}
+                    </span>
+                  </p>
+                </div>
+              </div>
 
-                      <div className="text-right font-mono tabular-nums">
-                        <p
-                          className={`text-sm font-bold ${
-                            metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                          }`}
+              {/* Sold Items Transaction List */}
+              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+                {sortedSalesDesc.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-10 text-center space-y-2">
+                    <TrendingUp className="w-8 h-8 text-slate-300 mx-auto" />
+                    <p className="text-sm font-semibold text-slate-700">No sales recorded yet</p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200/85 bg-white overflow-hidden divide-y divide-slate-200/70">
+                    {sortedSalesDesc.map((sale) => {
+                      const buyer = friendMap.get(sale.buyerFriendId);
+                      const qty = Math.max(1, Math.round(Number(sale.quantity) || 1));
+                      const saleCapital = roundPeso((Number(sale.unitRetailPrice) || 0) * qty);
+                      const realizedProfit = roundPeso(sale.amount - saleCapital);
+
+                      return (
+                        <div
+                          key={sale.id}
+                          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
                         >
-                          {formatSignedPeso(metrics.profitTotal)}
-                        </p>
-                        {item.quantity > 1 && (
-                          <p className="text-[10.5px] text-slate-400">
-                            {formatSignedPeso(metrics.unitProfit)}/pc
-                          </p>
-                        )}
-                      </div>
-                    </div>
+                          <div className="flex items-center gap-3 min-w-0">
+                            {buyer ? (
+                              <FunnyHumanAvatar
+                                logoId={buyer.logoId}
+                                className="w-10 h-10 shrink-0"
+                              />
+                            ) : (
+                              <SellItemLogoBadge logoId={sale.itemLogoId} sizeClass="w-10 h-10" />
+                            )}
 
-                    {/* Mobile Card Row */}
-                    <div className="md:hidden space-y-2.5">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <SellItemLogoBadge logoId={item.logoId} sizeClass="w-9 h-9" />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">
-                              {item.name}
-                            </p>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-bold text-slate-900 truncate">
+                                  {buyer?.name ?? sale.buyerName}
+                                </p>
+                                <span className="text-[11px] font-medium text-slate-400">·</span>
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 truncate">
+                                  <SellItemLogoBadge
+                                    logoId={sale.itemLogoId}
+                                    sizeClass="w-5 h-5 rounded-md"
+                                    iconClass="w-3 h-3"
+                                  />
+                                  <span className="truncate">
+                                    {sale.itemName}
+                                    {qty > 1 ? ` ×${qty}` : ''}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap font-mono tabular-nums">
+                                <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>{formatShortDueDate(sale.date)}</span>
+                                <span>·</span>
+                                <span>Capital {formatPeso(saleCapital)}</span>
+                                <span>·</span>
+                                <span
+                                  className={
+                                    realizedProfit >= 0
+                                      ? 'text-[#16A34A] font-semibold'
+                                      : 'text-[#ff0000] font-semibold'
+                                  }
+                                >
+                                  Profit {formatSignedPeso(realizedProfit)}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right font-mono tabular-nums">
+                              <p className="text-sm sm:text-base font-bold text-slate-900">
+                                {formatPeso(sale.amount)}
+                              </p>
+                              <p className="text-[10px] text-slate-400">Sold</p>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                setSelectedRecordBatchId(batch.id);
-                                setRecordsModalOpen(true);
-                              }}
-                              className="text-[11px] text-slate-500 hover:text-[#0284C7] cursor-pointer text-left"
+                              onClick={() => setPendingDeleteSale(sale)}
+                              aria-label={`Delete sale of ${sale.itemName} to ${
+                                buyer?.name ?? sale.buyerName
+                              }`}
+                              title="Delete sale"
+                              className="w-8 h-8 rounded-lg text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
                             >
-                              Batch #{batch.batchNumber} · {cardName}
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
-                        <div className="text-right shrink-0">
-                          <p
-                            className={`font-mono tabular-nums text-sm font-bold ${
-                              metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                            }`}
-                          >
-                            {formatSignedPeso(metrics.profitTotal)}
-                          </p>
-                          <p className="text-[10.5px] text-slate-400">Profit</p>
+      {/* INVENTORY MODAL (Items to Sell List + Add Items to Sell Button) */}
+      <AnimatePresence>
+        {inventoryModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setInventoryModalOpen(false)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.18 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${business.name} Inventory`}
+              className="relative z-10 w-full max-w-3xl max-h-[88vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
+            >
+              {/* Inventory Modal Header */}
+              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+                    <Package className="w-5 h-5" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                      Inventory
+                    </h3>
+                    <p className="text-xs text-slate-500 truncate">
+                      {business.name} · Items to Sell
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={openNewBuyItemsModal}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-2 min-h-[40px] rounded-full lg-btn-primary text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" strokeWidth={2.5} />
+                    Add items to sell
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setInventoryModalOpen(false)}
+                    aria-label="Close Inventory window"
+                    className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Inventory Modal Body: All Saved Items List */}
+              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
+                {allItemsFlattened.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-10 text-center space-y-2.5">
+                    <div className="w-12 h-12 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] mx-auto flex items-center justify-center">
+                      <Package className="w-5 h-5" />
+                    </div>
+                    <p className="text-sm font-semibold text-slate-700">No items added yet</p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      Click <strong>Add items to sell</strong> to record your first Buy Items batch
+                      using your available credit.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200/85 bg-white overflow-hidden">
+                    {/* Desktop Header */}
+                    <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                      <span>Item</span>
+                      <span className="text-right">Qty</span>
+                      <span className="text-right">Retail Price</span>
+                      <span className="text-right">Selling Price</span>
+                      <span className="text-right">Profit</span>
+                    </div>
+
+                    <div className="divide-y divide-slate-200/70">
+                      {allItemsFlattened.map(({ item, batch, cardName, soldQty, availableQty, metrics }) => (
+                        <div
+                          key={`${batch.id}_${item.id}`}
+                          className={`px-4 py-3 hover:bg-slate-50/70 transition-colors ${
+                            availableQty === 0 ? 'opacity-65' : ''
+                          }`}
+                        >
+                          {/* Desktop Row */}
+                          <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 items-center">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <SellItemLogoBadge logoId={item.logoId} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                    {item.name}
+                                  </p>
+                                  {availableQty === 0 && (
+                                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                      Sold out
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedRecordBatchId(batch.id);
+                                    setRecordsModalOpen(true);
+                                  }}
+                                  className="text-[11px] text-slate-500 hover:text-[#0284C7] transition-colors cursor-pointer truncate block text-left"
+                                >
+                                  Batch #{batch.batchNumber} ·{' '}
+                                  {formatShortDueDate(batch.purchaseDate)} · {cardName}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="text-right font-mono tabular-nums">
+                              <p className="text-sm font-semibold text-slate-700">
+                                {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
+                              </p>
+                              {soldQty > 0 && (
+                                <p className="text-[10px] text-slate-400">
+                                  {availableQty > 0 ? 'avail' : 'sold'}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-right font-mono tabular-nums">
+                              <p className="text-sm font-semibold text-slate-800">
+                                {formatPeso(item.retailPrice)}
+                              </p>
+                              {item.quantity > 1 && (
+                                <p className="text-[10.5px] text-slate-400">
+                                  {formatPeso(metrics.retailTotal)} total
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-right font-mono tabular-nums">
+                              <p className="text-sm font-semibold text-[#0284C7]">
+                                {formatPeso(item.sellingPrice)}
+                              </p>
+                              {item.quantity > 1 && (
+                                <p className="text-[10.5px] text-slate-400">
+                                  {formatPeso(metrics.sellingTotal)} total
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-right font-mono tabular-nums">
+                              <p
+                                className={`text-sm font-bold ${
+                                  metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                }`}
+                              >
+                                {formatSignedPeso(metrics.profitTotal)}
+                              </p>
+                              {item.quantity > 1 && (
+                                <p className="text-[10.5px] text-slate-400">
+                                  {formatSignedPeso(metrics.unitProfit)}/pc
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Mobile Card Row */}
+                          <div className="md:hidden space-y-2.5">
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <SellItemLogoBadge logoId={item.logoId} sizeClass="w-9 h-9" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-sm font-semibold text-slate-900 truncate">
+                                      {item.name}
+                                    </p>
+                                    {availableQty === 0 && (
+                                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                        Sold out
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedRecordBatchId(batch.id);
+                                      setRecordsModalOpen(true);
+                                    }}
+                                    className="text-[11px] text-slate-500 hover:text-[#0284C7] cursor-pointer text-left"
+                                  >
+                                    Batch #{batch.batchNumber} · {cardName}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0">
+                                <p
+                                  className={`font-mono tabular-nums text-sm font-bold ${
+                                    metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                  }`}
+                                >
+                                  {formatSignedPeso(metrics.profitTotal)}
+                                </p>
+                                <p className="text-[10.5px] text-slate-400">Profit</p>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/90 px-3 py-2 text-xs">
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                  {soldQty > 0 ? 'Avail' : 'Qty'}
+                                </p>
+                                <p className="font-mono tabular-nums font-semibold text-slate-800">
+                                  {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                  Retail
+                                </p>
+                                <p className="font-mono tabular-nums font-semibold text-slate-800">
+                                  {formatPeso(item.retailPrice)}
+                                </p>
+                              </div>
+                              <div className="text-right">
+                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                  Selling
+                                </p>
+                                <p className="font-mono tabular-nums font-semibold text-[#0284C7]">
+                                  {formatPeso(item.sellingPrice)}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
                         </div>
+                      ))}
+                    </div>
+
+                    {/* Combined Total Future Profit Footer */}
+                    <div className="px-4 py-3 bg-[#FFFDF2] border-t border-[#F2DC86]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap">
+                        <span>
+                          <strong>{summary.itemCount}</strong>{' '}
+                          {summary.itemCount === 1 ? 'item' : 'items'} ({summary.totalUnits} pcs)
+                          across <strong>{summary.batchCount}</strong>{' '}
+                          {summary.batchCount === 1 ? 'batch' : 'batches'}
+                        </span>
+                        {summary.totalShippingFees > 0 && (
+                          <span className="font-mono tabular-nums text-slate-500">
+                            · Shipping fees: −{formatPeso(summary.totalShippingFees)}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/90 px-3 py-2 text-xs">
-                        <div>
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                            Qty
-                          </p>
-                          <p className="font-mono tabular-nums font-semibold text-slate-800">
-                            ×{item.quantity}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                            Retail
-                          </p>
-                          <p className="font-mono tabular-nums font-semibold text-slate-800">
-                            {formatPeso(item.retailPrice)}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                            Selling
-                          </p>
-                          <p className="font-mono tabular-nums font-semibold text-[#0284C7]">
-                            {formatPeso(item.sellingPrice)}
-                          </p>
-                        </div>
+                      <div className="flex items-center gap-2 sm:justify-end">
+                        <span className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-500">
+                          Total Future Profit
+                        </span>
+                        <span
+                          className={`font-mono tabular-nums text-base font-bold ${
+                            summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                          }`}
+                        >
+                          {formatSignedPeso(summary.totalFutureProfit)}
+                        </span>
                       </div>
                     </div>
                   </div>
-                ))}
+                )}
               </div>
-
-              {/* Combined Total Future Profit Footer */}
-              <div className="px-4 py-3 bg-[#FFFDF2] border-t border-[#F2DC86]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap">
-                  <span>
-                    <strong>{summary.itemCount}</strong>{' '}
-                    {summary.itemCount === 1 ? 'item' : 'items'} ({summary.totalUnits} pcs) across{' '}
-                    <strong>{summary.batchCount}</strong>{' '}
-                    {summary.batchCount === 1 ? 'batch' : 'batches'}
-                  </span>
-                  {summary.totalShippingFees > 0 && (
-                    <span className="font-mono tabular-nums text-slate-500">
-                      · Shipping fees: −{formatPeso(summary.totalShippingFees)}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 sm:justify-end">
-                  <span className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-500">
-                    Total Future Profit
-                  </span>
-                  <span
-                    className={`font-mono tabular-nums text-base font-bold ${
-                      summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                    }`}
-                  >
-                    {formatSignedPeso(summary.totalFutureProfit)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* BUY ITEMS MODAL (1 Submission = 1 Batch / 1 Credit Transaction) */}
       <AnimatePresence>
         {buyModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1344,7 +1862,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
       {/* TRANSACTION RECORDS MODAL (1 Row per Batch -> Click to view all items in that batch) */}
       <AnimatePresence>
         {recordsModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1608,6 +2126,334 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {/* SELL NOW MODAL (Digital POS) */}
+      <AnimatePresence>
+        {sellModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSellModalOpen(false)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.18 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Sell Now POS"
+              className="relative z-10 w-full max-w-xl max-h-[90vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
+            >
+              {/* POS Header */}
+              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] flex items-center justify-center shrink-0">
+                    <ShoppingCart className="w-5 h-5" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                      Sell Now
+                    </h3>
+                    <p className="text-xs text-slate-500 truncate">
+                      {business.name} · Digital POS
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSellModalOpen(false)}
+                  aria-label="Close Sell Now window"
+                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* POS Form */}
+              <form onSubmit={handleAddSale} className="flex flex-col flex-1 min-h-0">
+                <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+                  {/* 1. Select Buyer (Friend) + Add Buyer */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Select Buyer
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setBuyerFriendModalOpen(true)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Add Buyer
+                      </button>
+                    </div>
+
+                    {friends.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2">
+                        <p className="text-xs text-slate-600">
+                          No buyers/friends yet. Add a buyer with an icon to continue.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setBuyerFriendModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          Add Buyer
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {friends.map((friend) => {
+                          const isSelected = saleBuyerFriendId === friend.id;
+                          return (
+                            <button
+                              key={friend.id}
+                              type="button"
+                              onClick={() => {
+                                setSaleBuyerFriendId(friend.id);
+                                setSaleFormError(null);
+                              }}
+                              className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#E0F4FF]/80 border-[#31b5ff] ring-2 ring-[#31b5ff]/25 text-slate-900'
+                                  : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700'
+                              }`}
+                            >
+                              <FunnyHumanAvatar logoId={friend.logoId} className="w-7 h-7 shrink-0" />
+                              <span className="text-xs font-semibold truncate max-w-[130px]">
+                                {friend.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Select Available Item from Inventory */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Select Item from Inventory (Available Only)
+                      </label>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {availableInventoryItems.length} available
+                      </span>
+                    </div>
+
+                    {availableInventoryItems.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center space-y-2.5">
+                        <Package className="w-7 h-7 text-slate-300 mx-auto" />
+                        <p className="text-xs font-medium text-slate-600">
+                          No available items in Inventory.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSellModalOpen(false);
+                            openNewBuyItemsModal();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add items to sell
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
+                        {availableInventoryItems.map((row) => {
+                          const isSelected = saleInventoryKey === row.inventoryKey;
+                          return (
+                            <button
+                              key={row.inventoryKey}
+                              type="button"
+                              onClick={() => handleSelectSaleItem(row.inventoryKey)}
+                              className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                                isSelected
+                                  ? 'bg-[#E6FAEE]/75 border-[#16A34A] ring-2 ring-[#16A34A]/20'
+                                  : 'bg-white border-slate-200 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <SellItemLogoBadge logoId={row.item.logoId} sizeClass="w-9 h-9" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-slate-900 truncate">
+                                    {row.item.name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                    Batch #{row.batch.batchNumber} · {row.availableQty} left
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums shrink-0">
+                                <p className="text-sm font-bold text-[#0284C7]">
+                                  {formatPeso(row.item.sellingPrice)}
+                                </p>
+                                <p className="text-[10px] text-slate-400">per pc</p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3. Quantity (if >1 available), Amount, and Transaction Date */}
+                  <div
+                    className={`grid gap-3.5 ${
+                      selectedSaleInventoryRow && selectedSaleInventoryRow.availableQty > 1
+                        ? 'grid-cols-1 sm:grid-cols-3'
+                        : 'grid-cols-1 sm:grid-cols-2'
+                    }`}
+                  >
+                    {selectedSaleInventoryRow && selectedSaleInventoryRow.availableQty > 1 && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Quantity (max {selectedSaleInventoryRow.availableQty})
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={selectedSaleInventoryRow.availableQty}
+                          step={1}
+                          value={saleQuantityStr}
+                          onChange={(e) => handleChangeSaleQty(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                          required
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Amount (₱)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        value={saleAmountStr}
+                        onChange={(e) => {
+                          setSaleAmountStr(e.target.value);
+                          setSaleFormError(null);
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono tabular-nums font-bold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          Transaction Date
+                        </span>
+                      </label>
+                      <input
+                        type="date"
+                        value={saleDate}
+                        onChange={(e) => {
+                          setSaleDate(e.target.value);
+                          setSaleFormError(null);
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {saleFormError && (
+                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-rose-700">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{saleFormError}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* POS Footer */}
+                <div className="px-5 sm:px-6 py-4 bg-white border-t border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                      Sale Total
+                    </p>
+                    <p className="font-mono tabular-nums text-base sm:text-lg font-bold text-[#16A34A] truncate">
+                      {formatPeso(
+                        Number.isFinite(parseNumericInput(saleAmountStr)) &&
+                          parseNumericInput(saleAmountStr) > 0
+                          ? roundPeso(parseNumericInput(saleAmountStr))
+                          : 0
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSellModalOpen(false)}
+                      className="px-4 min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-sm font-semibold cursor-pointer transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={availableInventoryItems.length === 0 || friends.length === 0}
+                      className="px-6 min-h-[42px] rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Add Sale
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Inline Quick Add Buyer (Friend) Modal */}
+      <FriendModal
+        isOpen={buyerFriendModalOpen}
+        editingFriend={null}
+        onClose={() => setBuyerFriendModalOpen(false)}
+        onSave={(friend) => {
+          onSaveFriend(friend);
+          setSaleBuyerFriendId(friend.id);
+          setSaleFormError(null);
+        }}
+      />
+
+      {/* Confirm Delete Sale Modal */}
+      <ConfirmDeleteModal
+        isOpen={pendingDeleteSale !== null}
+        title="Delete Sale"
+        message={
+          pendingDeleteSale ? (
+            <>
+              Delete the sale of{' '}
+              <span className="font-semibold text-slate-800">{pendingDeleteSale.itemName}</span> to{' '}
+              <span className="font-semibold text-slate-800">
+                {friendMap.get(pendingDeleteSale.buyerFriendId)?.name ??
+                  pendingDeleteSale.buyerName}
+              </span>{' '}
+              (<span className="font-mono tabular-nums font-semibold">
+                {formatPeso(pendingDeleteSale.amount)}
+              </span>
+              )? The sold quantity will be returned to available inventory.
+            </>
+          ) : (
+            ''
+          )
+        }
+        onCancel={() => setPendingDeleteSale(null)}
+        onConfirm={handleConfirmDeleteSale}
+      />
 
       {/* Confirm Delete Batch Modal */}
       <ConfirmDeleteModal

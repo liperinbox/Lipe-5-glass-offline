@@ -71,7 +71,7 @@ import { AppTab, BottomTabBar } from './components/BottomTabBar';
 import { HomeDashboard } from './components/HomeDashboard';
 import { FinanceWorkspace } from './components/FinanceWorkspace';
 import { BusinessWorkspace } from './components/BusinessWorkspace';
-import { MeWorkspace } from './components/MeWorkspace';
+import { MeWorkspace, type CloudSyncControls } from './components/MeWorkspace';
 import { CalendarWorkspace } from './components/CalendarWorkspace';
 import { TrajectoryChart } from './components/TrajectoryChart';
 import { LedgerTable } from './components/LedgerTable';
@@ -79,9 +79,17 @@ import { TransactionModal } from './components/TransactionModal';
 import { LoanEditModal } from './components/LoanEditModal';
 import { AutomationModal } from './components/AutomationModal';
 import { CardsModal } from './components/CardsModal';
+import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
+import { FirebaseProvider, useFirebaseAuth } from './contexts/FirebaseContext';
+import {
+  ensureUserAccountDoc,
+  formatFriendlyFirestoreError,
+  loadUserLedgerOnce,
+  pushFullLedgerToFirestore,
+  syncLedgerChangesToFirestore,
+} from './utils/firestoreLedger';
 
-function loadAndHydrateOfflineLedger(): LedgerState {
-  const initial = loadLedgerState(OFFLINE_WORKSPACE_ID);
+function hydrateLedgerState(initial: LedgerState): LedgerState {
   const currentToday = getTodayDateKey();
   const salarySynced =
     (initial.salaries?.length ?? 0) > 0
@@ -109,7 +117,26 @@ function loadAndHydrateOfflineLedger(): LedgerState {
     cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
       ? syncCalendarTransactions(cardSynced, currentToday)
       : cardSynced;
-  const assigned = autoAssignLedgerTransactions(calendarSynced);
+  return autoAssignLedgerTransactions(calendarSynced);
+}
+
+function hasMeaningfulLedgerData(ledger: LedgerState): boolean {
+  return (
+    ledger.rootMonth !== null ||
+    ledger.transactions.length > 0 ||
+    Object.keys(ledger.manualOverrides).length > 0 ||
+    (ledger.cards?.length ?? 0) > 0 ||
+    (ledger.financeTransactions?.length ?? 0) > 0 ||
+    (ledger.businessLoans?.length ?? 0) > 0 ||
+    (ledger.sellBusinesses?.length ?? 0) > 0 ||
+    (ledger.calendarEvents?.length ?? 0) > 0 ||
+    (ledger.apps?.length ?? 0) > 0
+  );
+}
+
+function loadAndHydrateOfflineLedger(): LedgerState {
+  const initial = loadLedgerState(OFFLINE_WORKSPACE_ID);
+  const assigned = hydrateLedgerState(initial);
   if (JSON.stringify(initial) !== JSON.stringify(assigned)) {
     saveLedgerState(assigned, OFFLINE_WORKSPACE_ID);
   }
@@ -117,10 +144,26 @@ function loadAndHydrateOfflineLedger(): LedgerState {
 }
 
 export default function App() {
-  return <UserLedgerWorkspace />;
+  return (
+    <FirestoreErrorBoundary>
+      <FirebaseProvider>
+        <UserLedgerWorkspace />
+      </FirebaseProvider>
+    </FirestoreErrorBoundary>
+  );
 }
 
 function UserLedgerWorkspace() {
+  const {
+    user,
+    currentEmail,
+    emailVerified,
+    authReady,
+    authBusy,
+    authError,
+    signInWithGoogle,
+    signOutUser,
+  } = useFirebaseAuth();
   const isAdmin = true;
   const [state, setState] = useState<LedgerState>(() => loadAndHydrateOfflineLedger());
   const [viewedMonth, setViewedMonth] = useState<string | null>(() => getTodayDateKey().slice(0, 7));
@@ -157,6 +200,17 @@ function UserLedgerWorkspace() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const latestStateRef = useRef<LedgerState>(state);
+  const lastSyncedStateRef = useRef<LedgerState | null>(null);
+  const autoSyncEnabledRef = useRef<boolean>(false);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef<boolean>(false);
+
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'conflict' | 'error'
+  >('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
 
   const commitStateChange = useCallback(
     (updater: LedgerState | ((prev: LedgerState) => LedgerState)) => {
@@ -169,6 +223,225 @@ function UserLedgerWorkspace() {
       saveLedgerState(next, OFFLINE_WORKSPACE_ID);
     },
     []
+  );
+
+  // Reconcile local & Firestore records when a verified user signs in
+  useEffect(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+
+    if (!authReady || !user || !emailVerified) {
+      lastSyncedStateRef.current = null;
+      autoSyncEnabledRef.current = false;
+      setCloudSyncBusy(false);
+      setCloudSyncStatus('idle');
+      setCloudSyncError(null);
+      setCloudSyncNotice(null);
+      return;
+    }
+
+    let cancelled = false;
+    setCloudSyncBusy(true);
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    setCloudSyncNotice(null);
+
+    void (async () => {
+      try {
+        await ensureUserAccountDoc(user);
+        const remote = await loadUserLedgerOnce(user.uid);
+        if (cancelled) return;
+
+        const localState = latestStateRef.current;
+        const localHasData = hasMeaningfulLedgerData(localState);
+        const remoteHasData = hasMeaningfulLedgerData(remote.state);
+
+        if (remoteHasData && !localHasData) {
+          const hydrated = hydrateLedgerState(remote.state);
+          latestStateRef.current = hydrated;
+          setState(hydrated);
+          saveLedgerState(hydrated, OFFLINE_WORKSPACE_ID);
+          lastSyncedStateRef.current = hydrated;
+          autoSyncEnabledRef.current = true;
+          setCloudSyncStatus('synced');
+          setCloudSyncNotice('Loaded your saved records from Firestore.');
+        } else if (localHasData && !remoteHasData) {
+          await syncLedgerChangesToFirestore(
+            user.uid,
+            user.email ?? '',
+            EMPTY_LEDGER_STATE,
+            localState
+          );
+          if (cancelled) return;
+          lastSyncedStateRef.current = localState;
+          autoSyncEnabledRef.current = true;
+          setCloudSyncStatus('synced');
+          setCloudSyncNotice('Backed up your device records to Firestore.');
+        } else if (!localHasData && !remoteHasData) {
+          lastSyncedStateRef.current = localState;
+          autoSyncEnabledRef.current = true;
+          setCloudSyncStatus('synced');
+        } else if (JSON.stringify(remote.state) === JSON.stringify(localState)) {
+          lastSyncedStateRef.current = localState;
+          autoSyncEnabledRef.current = true;
+          setCloudSyncStatus('synced');
+        } else {
+          autoSyncEnabledRef.current = false;
+          setCloudSyncStatus('conflict');
+          setCloudSyncNotice(
+            'Both this device and Firestore have saved records. Choose Push to Cloud or Pull from Cloud below.'
+          );
+        }
+      } catch (error) {
+        if (cancelled) return;
+        autoSyncEnabledRef.current = false;
+        setCloudSyncStatus('error');
+        setCloudSyncError(formatFriendlyFirestoreError(error));
+      } finally {
+        if (!cancelled) {
+          setCloudSyncBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, emailVerified]);
+
+  // Debounced auto-sync for incremental edits after initial reconciliation
+  useEffect(() => {
+    if (!user || !emailVerified || !autoSyncEnabledRef.current) return;
+    const prevSynced = lastSyncedStateRef.current;
+    if (!prevSynced || prevSynced === state) return;
+
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      if (!autoSyncEnabledRef.current || syncInFlightRef.current) return;
+      const baseline = lastSyncedStateRef.current;
+      const target = latestStateRef.current;
+      if (!baseline || baseline === target) return;
+
+      syncInFlightRef.current = true;
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+
+      void syncLedgerChangesToFirestore(user.uid, user.email ?? '', baseline, target)
+        .then(() => {
+          lastSyncedStateRef.current = target;
+          setCloudSyncStatus('synced');
+        })
+        .catch((error) => {
+          setCloudSyncStatus('error');
+          setCloudSyncError(formatFriendlyFirestoreError(error));
+        })
+        .finally(() => {
+          syncInFlightRef.current = false;
+        });
+    }, 1500);
+
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, [state, user, emailVerified]);
+
+  const handlePushLocalToCloud = useCallback(async () => {
+    if (!user || !emailVerified) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    setCloudSyncBusy(true);
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    setCloudSyncNotice(null);
+    try {
+      await ensureUserAccountDoc(user);
+      const snapshot = latestStateRef.current;
+      await pushFullLedgerToFirestore(user.uid, user.email ?? '', snapshot);
+      lastSyncedStateRef.current = snapshot;
+      autoSyncEnabledRef.current = true;
+      setCloudSyncStatus('synced');
+      setCloudSyncNotice('Saved all device records to Firestore.');
+    } catch (error) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(formatFriendlyFirestoreError(error));
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [user, emailVerified]);
+
+  const handlePullCloudToLocal = useCallback(async () => {
+    if (!user || !emailVerified) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    setCloudSyncBusy(true);
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    setCloudSyncNotice(null);
+    try {
+      await ensureUserAccountDoc(user);
+      const remote = await loadUserLedgerOnce(user.uid);
+      const hydrated = hydrateLedgerState(remote.state);
+      latestStateRef.current = hydrated;
+      setState(hydrated);
+      saveLedgerState(hydrated, OFFLINE_WORKSPACE_ID);
+      lastSyncedStateRef.current = hydrated;
+      autoSyncEnabledRef.current = true;
+      setCloudSyncStatus('synced');
+      setCloudSyncNotice('Loaded all saved records from Firestore.');
+    } catch (error) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(formatFriendlyFirestoreError(error));
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [user, emailVerified]);
+
+  const cloudSyncControls: CloudSyncControls = useMemo(
+    () => ({
+      authReady,
+      authBusy,
+      authError,
+      userEmail: currentEmail,
+      isSignedIn: Boolean(user),
+      emailVerified,
+      syncBusy: cloudSyncBusy,
+      syncStatus: cloudSyncStatus,
+      syncError: cloudSyncError,
+      syncNotice: cloudSyncNotice,
+      onSignInWithGoogle: signInWithGoogle,
+      onSignOut: signOutUser,
+      onPushLocalToCloud: handlePushLocalToCloud,
+      onPullCloudToLocal: handlePullCloudToLocal,
+    }),
+    [
+      authReady,
+      authBusy,
+      authError,
+      currentEmail,
+      user,
+      emailVerified,
+      cloudSyncBusy,
+      cloudSyncStatus,
+      cloudSyncError,
+      cloudSyncNotice,
+      signInWithGoogle,
+      signOutUser,
+      handlePushLocalToCloud,
+      handlePullCloudToLocal,
+    ]
   );
 
   // Keep todayKey live in real time across midnight or tab focus
@@ -3286,6 +3559,7 @@ function UserLedgerWorkspace() {
               onRestoreState={handleRestoreJsonState}
               onResetAll={handleResetAll}
               onNavigateToLedger={navigateToCashflow}
+              cloudSync={cloudSyncControls}
             />
           )}
 

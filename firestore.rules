@@ -116,6 +116,10 @@ service cloud.firestore {
           'suppressedSalaryMonths',
           'suppressedAutomationSlots',
           'defaultSavingsAppId',
+          'automationsEnabled',
+          'cardsCashflowSyncEnabled',
+          'businessLoanEnabled',
+          'calendarEnabled',
           'createdAt',
           'updatedAt'
         ])
@@ -160,6 +164,10 @@ service cloud.firestore {
           ))
         ))
         && (!('defaultSavingsAppId' in data) || isValidId(data.defaultSavingsAppId))
+        && (!('automationsEnabled' in data) || data.automationsEnabled is bool)
+        && (!('cardsCashflowSyncEnabled' in data) || data.cardsCashflowSyncEnabled is bool)
+        && (!('businessLoanEnabled' in data) || data.businessLoanEnabled is bool)
+        && (!('calendarEnabled' in data) || data.calendarEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -204,6 +212,15 @@ service cloud.firestore {
           'automationMonthKey',
           'automationEdited',
           'linkedFinanceTxId',
+          'isCreditDisplayOnly',
+          'loanDepositBankId',
+          'loanPrincipalAmount',
+          'loanTerms',
+          'businessLoanId',
+          'businessLoanRole',
+          'sellBusinessId',
+          'sellBatchId',
+          'calendarEventId',
           'serverCreatedAt',
           'updatedAt'
         ])
@@ -257,6 +274,15 @@ service cloud.firestore {
         ))
         && (!('automationEdited' in data) || data.automationEdited is bool)
         && (!('linkedFinanceTxId' in data) || isValidId(data.linkedFinanceTxId))
+        && (!('isCreditDisplayOnly' in data) || data.isCreditDisplayOnly is bool)
+        && (!('loanDepositBankId' in data) || isValidId(data.loanDepositBankId))
+        && (!('loanPrincipalAmount' in data) || (data.loanPrincipalAmount is number && data.loanPrincipalAmount >= 0))
+        && (!('loanTerms' in data) || (data.loanTerms is number && data.loanTerms >= 1 && data.loanTerms <= 600))
+        && (!('businessLoanId' in data) || isValidId(data.businessLoanId))
+        && (!('businessLoanRole' in data) || data.businessLoanRole in ['borrower_inflow', 'card_outflow'])
+        && (!('sellBusinessId' in data) || isValidId(data.sellBusinessId))
+        && (!('sellBatchId' in data) || isValidId(data.sellBatchId))
+        && (!('calendarEventId' in data) || isValidId(data.calendarEventId))
         && data.serverCreatedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -477,6 +503,7 @@ service cloud.firestore {
           'statementDay',
           'dueDay',
           'linkedAppId',
+          'cashflowSyncEnabled',
           'createdAt',
           'serverCreatedAt',
           'updatedAt'
@@ -487,7 +514,20 @@ service cloud.firestore {
         && data.id is string
         && isValidId(data.id)
         && data.presetId is string
-        && data.presetId in ['credit-obsidian', 'credit-rose', 'credit-amber', 'debit-coral', 'debit-midnight', 'debit-emerald']
+        && data.presetId in [
+          'credit-obsidian',
+          'credit-rose',
+          'credit-amber',
+          'credit-sky',
+          'credit-yellow',
+          'credit-blood',
+          'debit-coral',
+          'debit-midnight',
+          'debit-emerald',
+          'debit-sky',
+          'debit-yellow',
+          'debit-blood'
+        ]
         && data.kind in ['credit', 'debit']
         && data.name is string
         && data.name.size() >= 1
@@ -499,6 +539,7 @@ service cloud.firestore {
         && (!('statementDay' in data) || (data.statementDay is number && data.statementDay >= 1 && data.statementDay <= 31))
         && (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31))
         && (!('linkedAppId' in data) || isValidId(data.linkedAppId))
+        && (!('cashflowSyncEnabled' in data) || data.cashflowSyncEnabled is bool)
         && data.createdAt is number
         && data.createdAt >= 0
         && data.serverCreatedAt is timestamp
@@ -530,6 +571,12 @@ service cloud.firestore {
           'categoryId',
           'sourceKind',
           'sourceId',
+          'isLoanAutomation',
+          'loanAutomationMode',
+          'loanInterestPct',
+          'loanTerms',
+          'loanCardId',
+          'loanDepositBankId',
           'amount',
           'dayOfMonth',
           'year',
@@ -555,6 +602,12 @@ service cloud.firestore {
         && (!('categoryId' in data) || isValidId(data.categoryId))
         && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
         && (!('sourceId' in data) || isValidId(data.sourceId))
+        && (!('isLoanAutomation' in data) || data.isLoanAutomation is bool)
+        && (!('loanAutomationMode' in data) || data.loanAutomationMode in ['cash', 'credit'])
+        && (!('loanInterestPct' in data) || (data.loanInterestPct is number && data.loanInterestPct >= 0))
+        && (!('loanTerms' in data) || (data.loanTerms is number && data.loanTerms >= 1 && data.loanTerms <= 60))
+        && (!('loanCardId' in data) || isValidId(data.loanCardId))
+        && (!('loanDepositBankId' in data) || isValidId(data.loanDepositBankId))
         && data.amount is number
         && data.amount >= 0
         && data.dayOfMonth is number
@@ -607,6 +660,17 @@ service cloud.firestore {
           'dueDate',
           'hidden',
           'linkedCashflowTxId',
+          'installmentGroupId',
+          'installmentIndex',
+          'installmentTerms',
+          'interestPct',
+          'principalAmount',
+          'businessLoanId',
+          'sellBusinessId',
+          'sellBatchId',
+          'isCashLoan',
+          'cashLoanDepositBankId',
+          'cashLoanInflowTxId',
           'createdAt',
           'serverCreatedAt',
           'updatedAt'
@@ -640,6 +704,220 @@ service cloud.firestore {
         ))
         && (!('hidden' in data) || data.hidden is bool)
         && (!('linkedCashflowTxId' in data) || isValidId(data.linkedCashflowTxId))
+        && (!('installmentGroupId' in data) || isValidId(data.installmentGroupId))
+        && (!('installmentIndex' in data) || (data.installmentIndex is number && data.installmentIndex >= 1 && data.installmentIndex <= 600))
+        && (!('installmentTerms' in data) || (data.installmentTerms is number && data.installmentTerms >= 1 && data.installmentTerms <= 600))
+        && (!('interestPct' in data) || (data.interestPct is number && data.interestPct >= 0))
+        && (!('principalAmount' in data) || (data.principalAmount is number && data.principalAmount >= 0))
+        && (!('businessLoanId' in data) || isValidId(data.businessLoanId))
+        && (!('sellBusinessId' in data) || isValidId(data.sellBusinessId))
+        && (!('sellBatchId' in data) || isValidId(data.sellBatchId))
+        && (!('isCashLoan' in data) || data.isCashLoan is bool)
+        && (!('cashLoanDepositBankId' in data) || isValidId(data.cashLoanDepositBankId))
+        && (!('cashLoanInflowTxId' in data) || isValidId(data.cashLoanInflowTxId))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessLoan(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'borrowerFriendId',
+          'name',
+          'principalAmount',
+          'happeningDate',
+          'fundingSourceKind',
+          'fundingSourceId',
+          'cardInterestPct',
+          'profitInterestPct',
+          'terms',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'borrowerFriendId',
+          'name',
+          'principalAmount',
+          'happeningDate',
+          'fundingSourceKind',
+          'fundingSourceId',
+          'cardInterestPct',
+          'profitInterestPct',
+          'terms',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.borrowerFriendId is string
+        && isValidId(data.borrowerFriendId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.principalAmount is number
+        && data.principalAmount >= 0
+        && data.happeningDate is string
+        && data.happeningDate.size() == 10
+        && data.happeningDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.fundingSourceKind in ['card', 'app']
+        && data.fundingSourceId is string
+        && isValidId(data.fundingSourceId)
+        && data.cardInterestPct is number
+        && data.cardInterestPct >= 0
+        && data.profitInterestPct is number
+        && data.profitInterestPct >= 0
+        && data.terms is number
+        && data.terms >= 1
+        && data.terms <= 60
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSellBusiness(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'name',
+          'batches',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'name',
+          'batches',
+          'sales',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.batches is list
+        && data.batches.size() <= 200
+        && (data.batches.size() == 0 || data.batches[0] is map)
+        && (!('sales' in data) || (
+          data.sales is list
+          && data.sales.size() <= 500
+          && (data.sales.size() == 0 || data.sales[0] is map)
+        ))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'date',
+          'title',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'date',
+          'title',
+          'time',
+          'notes',
+          'reflectInCashflow',
+          'txType',
+          'amount',
+          'sourceKind',
+          'sourceId',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && (!('time' in data) || (
+          data.time is string
+          && data.time.size() == 5
+          && data.time.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        ))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('reflectInCashflow' in data) || data.reflectInCashflow is bool)
+        && (!('txType' in data) || data.txType in ['inflow', 'outflow'])
+        && (!('amount' in data) || (data.amount is number && data.amount >= 0))
+        && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
+        && (!('sourceId' in data) || isValidId(data.sourceId))
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeficitBankTransaction(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'date',
+          'type',
+          'amount',
+          'description',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'date',
+          'type',
+          'amount',
+          'description',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.type in ['inflow', 'outflow']
+        && data.amount is number
+        && data.amount >= 0
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 200
         && data.createdAt is number
         && data.createdAt >= 0
         && data.serverCreatedAt is timestamp
@@ -673,7 +951,7 @@ service cloud.firestore {
         && (
           // Action: Update Profile
           incoming().diff(existing()).affectedKeys().hasOnly(['profile', 'updatedAt'])
-          // Action: Update Ledger Anchor / Overrides / Suppressed Salary Months / Default Savings / Reset
+          // Action: Update Ledger Anchor / Overrides / Suppressed Salary Months / Default Savings / Workspace Toggles / Reset
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'rootMonth',
             'rootDate',
@@ -683,6 +961,10 @@ service cloud.firestore {
             'suppressedSalaryMonths',
             'suppressedAutomationSlots',
             'defaultSavingsAppId',
+            'automationsEnabled',
+            'cardsCashflowSyncEnabled',
+            'businessLoanEnabled',
+            'calendarEnabled',
             'profile',
             'updatedAt'
           ])
@@ -709,6 +991,10 @@ service cloud.firestore {
             'suppressedSalaryMonths',
             'suppressedAutomationSlots',
             'defaultSavingsAppId',
+            'automationsEnabled',
+            'cardsCashflowSyncEnabled',
+            'businessLoanEnabled',
+            'calendarEnabled',
             'updatedAt'
           ])
         );
@@ -769,6 +1055,15 @@ service cloud.firestore {
             'automationMonthKey',
             'automationEdited',
             'linkedFinanceTxId',
+            'isCreditDisplayOnly',
+            'loanDepositBankId',
+            'loanPrincipalAmount',
+            'loanTerms',
+            'businessLoanId',
+            'businessLoanRole',
+            'sellBusinessId',
+            'sellBatchId',
+            'calendarEventId',
             'updatedAt'
           ])
           && userExists(userId);
@@ -1034,6 +1329,7 @@ service cloud.firestore {
             'statementDay',
             'dueDay',
             'linkedAppId',
+            'cashflowSyncEnabled',
             'updatedAt'
           ])
           && userExists(userId);
@@ -1081,6 +1377,12 @@ service cloud.firestore {
             'categoryId',
             'sourceKind',
             'sourceId',
+            'isLoanAutomation',
+            'loanAutomationMode',
+            'loanInterestPct',
+            'loanTerms',
+            'loanCardId',
+            'loanDepositBankId',
             'amount',
             'dayOfMonth',
             'year',
@@ -1141,6 +1443,17 @@ service cloud.firestore {
             'dueDate',
             'hidden',
             'linkedCashflowTxId',
+            'installmentGroupId',
+            'installmentIndex',
+            'installmentTerms',
+            'interestPct',
+            'principalAmount',
+            'businessLoanId',
+            'sellBusinessId',
+            'sellBatchId',
+            'isCashLoan',
+            'cashLoanDepositBankId',
+            'cashLoanInflowTxId',
             'updatedAt'
           ])
           && userExists(userId);
@@ -1149,6 +1462,191 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidId(userId)
           && isValidId(financeTxId)
+          && userExists(userId);
+      }
+
+      // 14. Subcollection: Admin Business Loans (Whitelisted Admin Token Only)
+      match /businessLoans/{loanId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId)
+          && isValidBusinessLoan(incoming())
+          && incoming().id == loanId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId)
+          && isValidBusinessLoan(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'borrowerFriendId',
+            'name',
+            'principalAmount',
+            'happeningDate',
+            'fundingSourceKind',
+            'fundingSourceId',
+            'cardInterestPct',
+            'profitInterestPct',
+            'terms',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId)
+          && userExists(userId);
+      }
+
+      // 15. Subcollection: Admin Sell Businesses (Whitelisted Admin Token Only)
+      match /sellBusinesses/{sellBusinessId} {
+        allow get: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sellBusinessId);
+        allow list: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sellBusinessId)
+          && isValidSellBusiness(incoming())
+          && incoming().id == sellBusinessId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sellBusinessId)
+          && isValidSellBusiness(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'batches',
+            'sales',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isWhitelistedAdminToken()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sellBusinessId)
+          && userExists(userId);
+      }
+
+      // 16. Subcollection: Calendar Events (Owner-Only Verified Email)
+      match /calendarEvents/{eventId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidCalendarEvent(incoming())
+          && incoming().id == eventId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidCalendarEvent(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'title',
+            'time',
+            'notes',
+            'reflectInCashflow',
+            'txType',
+            'amount',
+            'sourceKind',
+            'sourceId',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && userExists(userId);
+      }
+
+      // 17. Subcollection: Deficit Bank Transactions (Owner-Only Verified Email)
+      match /deficitBankTransactions/{deficitTxId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deficitTxId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deficitTxId)
+          && isValidDeficitBankTransaction(incoming())
+          && incoming().id == deficitTxId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deficitTxId)
+          && isValidDeficitBankTransaction(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'type',
+            'amount',
+            'description',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deficitTxId)
           && userExists(userId);
       }
     }
