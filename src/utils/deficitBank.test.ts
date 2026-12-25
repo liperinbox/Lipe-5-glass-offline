@@ -106,5 +106,80 @@ describe('computeDeficitBankLedger', () => {
     assert.equal(summary.progressPct, 100);
     assert.equal(summary.remainingToGoal, 0);
     assert.equal(summary.excessOverGoal, 1500);
+    assert.equal(summary.leftTubePct, 100);
+    assert.equal(summary.rightTubePct, 0);
+    assert.equal(summary.streamsMeet, false);
+  });
+
+  it('combines Deficit Bank savings (left) and Business Profit (right) below 100% goal', () => {
+    const entries: DeficitBankTransaction[] = [
+      {
+        id: 'tx-save',
+        date: '2026-05-01',
+        type: 'inflow',
+        amount: 3000,
+        description: 'Reserve',
+        createdAt: 1,
+      },
+    ];
+
+    const summary = computeDeficitBankLedger(entries, 10000, 2500);
+    assert.equal(summary.currentBalance, 3000);
+    assert.equal(summary.businessProfit, 2500);
+    assert.equal(summary.combinedCoverage, 5500);
+    assert.equal(summary.remainingToGoal, 4500);
+    assert.equal(summary.excessOverGoal, 0);
+    assert.equal(summary.progressPct, 55);
+    assert.equal(summary.leftTubePct, 30);
+    assert.equal(summary.rightTubePct, 25);
+    assert.equal(summary.isGoalMet, false);
+    assert.equal(summary.streamsMeet, false);
+  });
+
+  it('meets cleanly with proportional shares when savings + business profit exceed 100% of goal', () => {
+    const entries: DeficitBankTransaction[] = [
+      {
+        id: 'tx-save',
+        date: '2026-05-01',
+        type: 'inflow',
+        amount: 9000,
+        description: 'Reserve',
+        createdAt: 1,
+      },
+    ];
+
+    // Combined 15,000 vs 10,000 goal -> 60% left, 40% right, +5,000 buffer
+    const summary = computeDeficitBankLedger(entries, 10000, 6000);
+    assert.equal(summary.combinedCoverage, 15000);
+    assert.equal(summary.remainingToGoal, 0);
+    assert.equal(summary.excessOverGoal, 5000);
+    assert.equal(summary.progressPct, 100);
+    assert.equal(summary.leftTubePct, 60);
+    assert.equal(summary.rightTubePct, 40);
+    assert.equal(summary.isGoalMet, true);
+    assert.equal(summary.streamsMeet, true);
+  });
+
+  it('clamps negative business profit to 0% tube width while preserving actual profit value', () => {
+    const entries: DeficitBankTransaction[] = [
+      {
+        id: 'tx-save',
+        date: '2026-05-01',
+        type: 'inflow',
+        amount: 4000,
+        description: 'Reserve',
+        createdAt: 1,
+      },
+    ];
+
+    const summary = computeDeficitBankLedger(entries, 10000, -1200);
+    assert.equal(summary.businessProfit, -1200);
+    assert.equal(summary.positiveBusinessProfitContribution, 0);
+    assert.equal(summary.combinedCoverage, 4000);
+    assert.equal(summary.leftTubePct, 40);
+    assert.equal(summary.rightTubePct, 0);
+    assert.equal(summary.progressPct, 40);
+    assert.equal(summary.streamsMeet, false);
   });
 });
+

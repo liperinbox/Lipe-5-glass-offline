@@ -13,6 +13,7 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -38,20 +39,21 @@ import {
 import { formatPeso, parseNumericInput } from '../utils/currency';
 import { isMainCashflowTransactionPaid } from '../utils/cardPaidStatus';
 import { computeFinancePersonalDebt } from '../utils/financeDebt';
+import {
+  FinanceLoanItem,
+  buildCardLoans,
+  buildFriendLoans,
+} from '../utils/financeLoans';
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
-import { AllCreditCardsTimeline } from './AllCreditCardsTimeline';
 import { AppAccountModal } from './AppAccountModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
-import {
-  CreditCardsMiniCashflow,
-  DebitCardMiniCashflow,
-} from './CreditCardsMiniCashflow';
 import { FinanceCreditCardView, FundedBankOption } from './FinanceCreditCardView';
 import { FinanceFriendsCarousel } from './FinanceFriendsCarousel';
+import { FinanceLoansSheet } from './FinanceLoansSheet';
+import { UpcomingRepaymentsSheet } from './UpcomingRepaymentsSheet';
 import { FriendBorrowModal } from './FriendBorrowModal';
-import { FriendsBorrowCashflow } from './FriendsBorrowCashflow';
 import { FriendModal } from './FriendModal';
 import { CardsDeck3D, DeckCardEntry, RealisticCard3D } from './RealisticCard3D';
 
@@ -88,7 +90,7 @@ interface FinanceWorkspaceProps {
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (txId: string) => void;
   onSaveFinanceTransactions: (txs: FinanceBankTransaction[]) => void;
-  onDeleteFinanceTransaction: (txId: string) => void;
+  onDeleteFinanceTransaction: (txId: string, deleteInstallmentGroup?: boolean) => void;
   onSaveCreditCardCharge: (payload: {
     id?: string;
     replaceGroupId?: string;
@@ -126,6 +128,8 @@ interface FinanceWorkspaceProps {
   onScrollToTop?: () => void;
   initialFocusCardId?: string | null;
   onConsumeInitialFocusCard?: () => void;
+  onEditBusinessLoan?: (businessLoanId: string) => void;
+  onDeleteBusinessLoan?: (businessLoanId: string) => void;
 }
 
 type FocusTarget =
@@ -190,6 +194,8 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   onScrollToTop,
   initialFocusCardId = null,
   onConsumeInitialFocusCard,
+  onEditBusinessLoan,
+  onDeleteBusinessLoan,
 }) => {
   const apps = state.apps ?? [];
   const categories = state.categories ?? [];
@@ -226,10 +232,116 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   const [borrowFriend, setBorrowFriend] = useState<UserFriend | null>(null);
   const [addFriendModalOpen, setAddFriendModalOpen] = useState(false);
 
+  // Overview section toggle below the Finance sheet ('cards' | 'friends')
+  const [overviewSection, setOverviewSection] = useState<'cards' | 'friends'>('cards');
+
+  const businessLoans = state.businessLoans ?? [];
+
+  const cardLoans = useMemo(
+    () =>
+      buildCardLoans({
+        creditCards,
+        financeTransactions,
+        transactions,
+        savingsApps: savingsBanks,
+        allApps: apps,
+        friends,
+        businessLoans,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      creditCards,
+      financeTransactions,
+      transactions,
+      savingsBanks,
+      apps,
+      friends,
+      businessLoans,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
+  const friendLoans = useMemo(
+    () =>
+      buildFriendLoans({
+        friends,
+        transactions,
+        savingsApps: savingsBanks,
+        allApps: apps,
+        creditCards,
+        businessLoans,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      friends,
+      transactions,
+      savingsBanks,
+      apps,
+      creditCards,
+      businessLoans,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
   // Top-of-screen Focus View state
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+  const [pendingEditCardEntryId, setPendingEditCardEntryId] = useState<string | null>(null);
   const [flashKey, setFlashKey] = useState<number>(0);
   const [activeDeckIndex, setActiveDeckIndex] = useState<number>(0);
+
+  const handleEditLoanFromSheet = (loan: FinanceLoanItem) => {
+    const ref = loan.editRef;
+    if (!ref) return;
+    if (ref.kind === 'finance_card_entry') {
+      setPendingEditCardEntryId(ref.entryId);
+      setFocusTarget({ kind: 'card', id: ref.cardId });
+      setFlashKey((prev) => prev + 1);
+      onScrollToTop?.();
+      return;
+    }
+    if (ref.kind === 'cashflow_tx') {
+      const targetTx = transactions.find((t) => t.id === ref.transactionId);
+      if (targetTx) {
+        onEditTransaction(targetTx);
+      }
+      return;
+    }
+    if (ref.kind === 'business_loan') {
+      onEditBusinessLoan?.(ref.businessLoanId);
+    }
+  };
+
+  const handleDeleteLoanFromSheet = (loan: FinanceLoanItem) => {
+    const ref = loan.editRef;
+    if (!ref) return;
+    if (ref.kind === 'finance_card_entry') {
+      onDeleteFinanceTransaction(ref.entryId, true);
+      setSyncNotice(`Deleted ${loan.sourceName} loan.`);
+      return;
+    }
+    if (ref.kind === 'cashflow_tx') {
+      const targetTx = transactions.find((t) => t.id === ref.transactionId);
+      if (targetTx && targetTx.type === 'inflow') {
+        onDeleteTransaction(targetTx.id);
+      } else if (loan.installments.length > 0) {
+        for (const inst of loan.installments) {
+          onDeleteTransaction(inst.id);
+        }
+      } else {
+        onDeleteTransaction(ref.transactionId);
+      }
+      setSyncNotice(`Deleted ${loan.sourceName} loan.`);
+      return;
+    }
+    if (ref.kind === 'business_loan') {
+      onDeleteBusinessLoan?.(ref.businessLoanId);
+      setSyncNotice('Deleted business loan.');
+    }
+  };
 
   useEffect(() => {
     if (!initialFocusCardId) return;
@@ -786,6 +898,14 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   const resolvedFocusCreditMetrics =
     focusedCard?.kind === 'credit' ? isolatedCreditMetricsMap.get(focusedCard.id) ?? null : null;
 
+  const focusedCreditCardLoans = useMemo(
+    () =>
+      focusedCard?.kind === 'credit'
+        ? cardLoans.filter((loan) => loan.sourceId === focusedCard.id)
+        : [],
+    [cardLoans, focusedCard]
+  );
+
   const isFocusedAccountCashflowSynced = Boolean(resolvedFocusBankMetrics?.isDefault);
 
   const handleStartEditBalance = () => {
@@ -1257,9 +1377,9 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
               const liveBalance = resolvedFocusBankMetrics?.currentBalance ?? 0;
 
               return (
-                <div className="space-y-4">
+                <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.02fr)] lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] md:items-center md:gap-6 lg:gap-8 xl:gap-10">
                   {/* 3D Physical Debit Card */}
-                  <div className="max-w-[400px] mx-auto w-full">
+                  <div className="max-w-[400px] md:max-w-[440px] lg:max-w-[460px] mx-auto w-full">
                     <RealisticCard3D
                       presetId={focusedCard.presetId}
                       name={focusedCard.name}
@@ -1272,7 +1392,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                     initial={{ opacity: 0.9, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                    className="rounded-[26px] lg-card p-5 sm:p-6 space-y-4"
+                    className="rounded-[26px] lg-card p-5 sm:p-6 md:p-6 lg:p-7 xl:p-8 space-y-4 w-full"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -1378,11 +1498,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
               );
             })()}
 
-            {/* Focused Credit Card — Due-Date Cashflow Mirroring & Card Cashflow */}
+            {/* Focused Credit Card — Card Loans & All Upcoming Repayments */}
             {focusedCard?.kind === 'credit' && resolvedFocusCreditMetrics ? (
               <FinanceCreditCardView
                 card={focusedCard}
                 metrics={resolvedFocusCreditMetrics}
+                cardLoans={focusedCreditCardLoans}
                 todayKey={todayKey}
                 cashflowTransactions={transactions}
                 hiddenIds={hiddenIds}
@@ -1401,6 +1522,10 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                 onSaveApp={onSaveApp}
                 onSaveCategory={onSaveCategory}
                 onSaveFriend={onSaveFriend}
+                onEditLoan={handleEditLoanFromSheet}
+                onDeleteLoan={handleDeleteLoanFromSheet}
+                initialEditEntryId={pendingEditCardEntryId}
+                onConsumeInitialEditEntry={() => setPendingEditCardEntryId(null)}
               />
             ) : (
               <>
@@ -1593,16 +1718,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                   )}
                 </AnimatePresence>
 
-                {/* Dedicated Mini Cashflow Inside Focused Debit Card Window */}
-                {focusedCard?.kind === 'debit' && (
-                  <DebitCardMiniCashflow
-                    cardName={focusedCard.name}
-                    rows={focusedHistoryRows}
-                    currentBalance={resolvedFocusBankMetrics?.currentBalance ?? 0}
-                    todayKey={todayKey}
-                  />
-                )}
-
                 {/* Isolated Account Transaction History Below Quick Actions */}
                 <div className="space-y-3 pt-1">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -1789,10 +1904,50 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
               aria-label="Finance summary"
               className="home-widget-box rounded-[28px] p-4 sm:p-5 space-y-3.5 sm:space-y-4"
             >
-              <div className="flex items-baseline justify-between gap-3 px-0.5">
+              <div className="flex items-center justify-between gap-3 px-0.5">
                 <h1 className="font-editorial text-[24px] sm:text-[28px] leading-tight text-[#18181B]">
                   Finance
                 </h1>
+
+                {/* Cards Cashflow Sync Switch (Right side of Finance sheet, level with Finance above Available Credit) */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={cardsCashflowSyncEnabled}
+                  aria-label={
+                    cardsCashflowSyncEnabled
+                      ? 'Pause credit card reflections in Cashflow'
+                      : 'Re-sync credit card reflections to Cashflow'
+                  }
+                  title={
+                    cardsCashflowSyncEnabled
+                      ? 'Cards Cashflow sync active — click to pause reflections'
+                      : 'Cards Cashflow sync paused — click to re-sync to Cashflow'
+                  }
+                  onClick={() => {
+                    const nextEnabled = !cardsCashflowSyncEnabled;
+                    onToggleCardsCashflowSync(nextEnabled);
+                    setSyncNotice(
+                      nextEnabled
+                        ? 'Credit card reflections re-synced to Cashflow.'
+                        : 'Credit card reflections paused in Cashflow.'
+                    );
+                  }}
+                  className="group min-h-[44px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/50 group-focus-visible:ring-offset-2 ${
+                      cardsCashflowSyncEnabled ? 'bg-[#31b5ff]' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                        cardsCashflowSyncEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch">
@@ -1854,7 +2009,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                   </p>
                 </div>
 
-                {/* Bottom Full-Width Tile: Total Debt (Cards + Friends + Loan Apps only, excluding Business) */}
+                {/* Bottom Full-Width Tile: Total Debt (Personal Loans + Friends only, excluding Business) */}
                 <div
                   aria-label="Total Debt"
                   className="col-span-2 rounded-[20px] bg-[#FF0000] text-white px-4 sm:px-5 py-3.5 sm:py-4 min-h-[92px] sm:min-h-[104px] flex flex-col justify-between gap-2 shadow-[0_12px_28px_-10px_rgba(255,0,0,0.34)] text-left"
@@ -1864,7 +2019,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                       Total Debt
                     </span>
                     <span className="text-[10.5px] sm:text-[11px] font-medium text-white/80 truncate">
-                      Cards · Friends · Loan Apps
+                      Personal Loans · Friends
                     </span>
                   </div>
 
@@ -1874,103 +2029,119 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                     </p>
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/85 tabular-nums">
-                      <span>Cards {formatPeso(personalDebtSummary.cardsDebt)}</span>
+                      <span>Personal Loans {formatPeso(personalDebtSummary.personalLoansDebt)}</span>
                       <span aria-hidden="true" className="text-white/50">·</span>
                       <span>Friends {formatPeso(personalDebtSummary.friendsDebt)}</span>
-                      <span aria-hidden="true" className="text-white/50">·</span>
-                      <span>Apps {formatPeso(personalDebtSummary.loanAppsDebt)}</span>
                     </div>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Section 2: Cards (Compact Grid + Standalone Switch + Circular + Button) */}
-            <section aria-label="Cards" className="space-y-3 pt-1">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2 min-w-0">
+            {/* Section 2: Parallel Cards & Friends Switcher + Active Section Content */}
+            <section
+              aria-label={overviewSection === 'cards' ? 'Cards' : 'Friends'}
+              className="space-y-3 pt-1"
+            >
+              {/* Parallel Header Row: Cards (left) & Friends (rightmost) */}
+              <div
+                role="tablist"
+                aria-label="Finance sections"
+                className="flex items-center justify-between gap-3 px-1 border-b border-slate-200/70"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={overviewSection === 'cards'}
+                  onClick={() => setOverviewSection('cards')}
+                  className={`relative min-h-[44px] pb-2 flex items-center gap-2 min-w-0 cursor-pointer transition-colors ${
+                    overviewSection === 'cards'
+                      ? 'text-[#18181B]'
+                      : 'text-[#808796] hover:text-[#525866]'
+                  }`}
+                >
                   <CreditCard
                     className={`w-4 h-4 shrink-0 transition-colors ${
-                      cardsCashflowSyncEnabled ? 'text-[#31b5ff]' : 'text-[#808796]'
+                      overviewSection === 'cards'
+                        ? cardsCashflowSyncEnabled
+                          ? 'text-[#31b5ff]'
+                          : 'text-[#808796]'
+                        : 'text-[#808796]'
                     }`}
                   />
-                  <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
-                    <h2 className="text-base font-semibold tracking-[-0.02em] text-[#18181B] truncate">
-                      Cards
-                    </h2>
-                    {!cardsCashflowSyncEnabled && (
-                      <span className="text-xs font-medium text-[#808796] whitespace-nowrap">
-                        · Cashflow sync paused
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 shrink-0">
-                  {/* Standalone Cards Cashflow Sync Switch */}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={cardsCashflowSyncEnabled}
-                    aria-label={
-                      cardsCashflowSyncEnabled
-                        ? 'Pause credit card reflections in Cashflow'
-                        : 'Re-sync credit card reflections to Cashflow'
-                    }
-                    title={
-                      cardsCashflowSyncEnabled
-                        ? 'Cards Cashflow sync active — click to pause reflections'
-                        : 'Cards Cashflow sync paused — click to re-sync to Cashflow'
-                    }
-                    onClick={() => {
-                      const nextEnabled = !cardsCashflowSyncEnabled;
-                      onToggleCardsCashflowSync(nextEnabled);
-                      setSyncNotice(
-                        nextEnabled
-                          ? 'Credit card reflections re-synced to Cashflow.'
-                          : 'Credit card reflections paused in Cashflow.'
-                      );
-                    }}
-                    className="group min-h-[44px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none"
-                  >
+                  <span className="text-base font-semibold tracking-[-0.02em] whitespace-nowrap">
+                    Cards
+                  </span>
+                  {overviewSection === 'cards' && !cardsCashflowSyncEnabled && (
+                    <span className="text-xs font-medium text-[#808796] whitespace-nowrap truncate">
+                      · Sync paused
+                    </span>
+                  )}
+                  {overviewSection === 'cards' && (
                     <span
                       aria-hidden="true"
-                      className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/50 group-focus-visible:ring-offset-2 ${
-                        cardsCashflowSyncEnabled ? 'bg-[#31b5ff]' : 'bg-slate-200'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                          cardsCashflowSyncEnabled ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
-                  </button>
+                      className="absolute left-0 right-0 -bottom-px h-[2px] rounded-full bg-[#31b5ff]"
+                    />
+                  )}
+                </button>
 
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={overviewSection === 'friends'}
+                  onClick={() => setOverviewSection('friends')}
+                  className={`relative min-h-[44px] pb-2 flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
+                    overviewSection === 'friends'
+                      ? 'text-[#18181B]'
+                      : 'text-[#808796] hover:text-[#525866]'
+                  }`}
+                >
+                  <Users
+                    className={`w-4 h-4 shrink-0 transition-colors ${
+                      overviewSection === 'friends' ? 'text-[#31b5ff]' : 'text-[#808796]'
+                    }`}
+                  />
+                  <span className="text-base font-semibold tracking-[-0.02em] whitespace-nowrap">
+                    Friends
+                  </span>
+                  {overviewSection === 'friends' && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 right-0 -bottom-px h-[2px] rounded-full bg-[#31b5ff]"
+                    />
+                  )}
+                </button>
+              </div>
+
+              {/* Action Row: Circular + button directly below the active tab title */}
+              <div className="flex items-center justify-between gap-2 px-1">
+                {overviewSection === 'cards' ? (
                   <button
                     type="button"
                     aria-label="Add card"
                     title="Add card"
                     onClick={() => onOpenCardsModal(null)}
-                    className="w-10 h-10 rounded-full bg-white border border-slate-200/80 shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:border-[#31b5ff]/50 hover:text-[#0284C7] text-[#18181B] flex items-center justify-center transition-all shrink-0 cursor-pointer"
+                    className="w-11 h-11 rounded-full bg-white border border-slate-200/80 shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:border-[#31b5ff]/50 hover:text-[#0284C7] text-[#18181B] flex items-center justify-center transition-all shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" strokeWidth={2.25} />
                   </button>
-                </div>
+                ) : (
+                  <>
+                    <span className="text-xs font-medium text-[#808796] truncate">
+                      {friends.length > 0 ? 'Tap a friend to borrow money' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Add friend"
+                      title="Add friend"
+                      onClick={() => setAddFriendModalOpen(true)}
+                      className="w-11 h-11 rounded-full bg-white border border-slate-200/80 shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:border-[#31b5ff]/50 hover:text-[#0284C7] text-[#18181B] flex items-center justify-center transition-all shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" strokeWidth={2.25} />
+                    </button>
+                  </>
+                )}
               </div>
-
-              {!cardsCashflowSyncEnabled && creditCards.length > 0 && (
-                <div
-                  role="status"
-                  className="flex items-center gap-2 text-xs text-[#808796] lg-inset rounded-xl px-3.5 py-2"
-                >
-                  <LightbulbOff className="w-3.5 h-3.5 shrink-0 text-[#808796]" />
-                  <span>
-                    Credit card reflections are paused in Cashflow. Flip the switch{' '}
-                    <strong className="font-semibold text-[#525866]">On</strong> to re-sync all card due dates and cash loans.
-                  </span>
-                </div>
-              )}
 
               {syncNotice && (
                 <div
@@ -1982,126 +2153,135 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                 </div>
               )}
 
-              {cards.length === 0 ? (
-                <div className="rounded-2xl lg-card border-dashed py-6 px-4 text-center">
-                  <p className="text-sm font-semibold text-[#525866]">No cards added yet</p>
-                  <p className="mt-1 text-xs text-[#808796] max-w-xs mx-auto">
-                    Add custom credit or debit cards to track live limits, billing cycles, and balances.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCardsModal(null)}
-                    className="mt-3.5 inline-flex items-center gap-1.5 px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add first card
-                  </button>
-                </div>
-              ) : (() => {
-                const deckEntries: DeckCardEntry[] = cards.map((card) => {
-                  if (card.kind === 'debit') {
-                    const linkedBank = debitLinkMap.cardToBank.get(card.id);
-                    const linkedMetrics = linkedBank
-                      ? bankMetricsMap.get(linkedBank.id)
-                      : undefined;
-                    return {
-                      card,
-                      debitBalance: linkedMetrics?.currentBalance ?? 0,
-                      debitFutureBalance: linkedMetrics?.isDefault
-                        ? linkedMetrics.futureBalance
-                        : undefined,
-                      debitSubtitle: linkedBank
-                        ? linkedMetrics?.isDefault
-                          ? `Synced with ${linkedBank.name} · Default`
-                          : `Synced with ${linkedBank.name}`
-                        : 'Tap to open debit card',
-                    };
-                  }
+              <motion.div
+                key={overviewSection}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
+                className="space-y-4"
+              >
+                {overviewSection === 'cards' ? (
+                  <>
+                    {!cardsCashflowSyncEnabled && creditCards.length > 0 && (
+                      <div
+                        role="status"
+                        className="flex items-center gap-2 text-xs text-[#808796] lg-inset rounded-xl px-3.5 py-2"
+                      >
+                        <LightbulbOff className="w-3.5 h-3.5 shrink-0 text-[#808796]" />
+                        <span>
+                          Credit card reflections are paused in Cashflow. Flip the switch{' '}
+                          <strong className="font-semibold text-[#525866]">On</strong> to re-sync all card due dates and cash loans.
+                        </span>
+                      </div>
+                    )}
 
-                  const metrics = isolatedCreditMetricsMap.get(card.id);
-                  const creditLimit = metrics?.creditLimit ?? card.creditLimit ?? 0;
-                  const usedAmount = metrics?.unpaidCharges ?? 0;
-                  const availableCredit = metrics?.availableCredit ?? creditLimit;
-                  return {
-                    card,
-                    usedAmount,
-                    creditLimit,
-                    availableCredit,
-                    nextDueDateKey: metrics?.nextDueDateKey ?? null,
-                  };
-                });
+                    {cards.length === 0 ? (
+                      <div className="rounded-2xl lg-card border-dashed py-6 px-4 text-center">
+                        <p className="text-sm font-semibold text-[#525866]">No cards added yet</p>
+                        <p className="mt-1 text-xs text-[#808796] max-w-xs mx-auto">
+                          Add custom credit or debit cards to track live limits, billing cycles, and balances.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onOpenCardsModal(null)}
+                          className="mt-3.5 inline-flex items-center gap-1.5 px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          Add first card
+                        </button>
+                      </div>
+                    ) : (() => {
+                      const deckEntries: DeckCardEntry[] = cards.map((card) => {
+                        if (card.kind === 'debit') {
+                          const linkedBank = debitLinkMap.cardToBank.get(card.id);
+                          const linkedMetrics = linkedBank
+                            ? bankMetricsMap.get(linkedBank.id)
+                            : undefined;
+                          return {
+                            card,
+                            debitBalance: linkedMetrics?.currentBalance ?? 0,
+                            debitFutureBalance: linkedMetrics?.isDefault
+                              ? linkedMetrics.futureBalance
+                              : undefined,
+                            debitSubtitle: linkedBank
+                              ? linkedMetrics?.isDefault
+                                ? `Synced with ${linkedBank.name} · Default`
+                                : `Synced with ${linkedBank.name}`
+                              : 'Tap to open debit card',
+                          };
+                        }
 
-                return (
-                  <CardsDeck3D
-                    entries={deckEntries}
-                    activeIndex={activeDeckIndex}
-                    onChangeIndex={setActiveDeckIndex}
-                    onOpenCard={(cardId) => handleSelectFocus({ kind: 'card', id: cardId })}
-                  />
-                );
-              })()}
+                        const metrics = isolatedCreditMetricsMap.get(card.id);
+                        const creditLimit = metrics?.creditLimit ?? card.creditLimit ?? 0;
+                        const usedAmount = metrics?.unpaidCharges ?? 0;
+                        const availableCredit = metrics?.availableCredit ?? creditLimit;
+                        return {
+                          card,
+                          usedAmount,
+                          creditLimit,
+                          availableCredit,
+                          nextDueDateKey: metrics?.nextDueDateKey ?? null,
+                        };
+                      });
+
+                      return (
+                        <CardsDeck3D
+                          entries={deckEntries}
+                          activeIndex={activeDeckIndex}
+                          onChangeIndex={setActiveDeckIndex}
+                          onOpenCard={(cardId) => handleSelectFocus({ kind: 'card', id: cardId })}
+                          sideBySideOnDesktop
+                        />
+                      );
+                    })()}
+
+                    {/* Minimizable Simplified Sheet: Cards loan */}
+                    <FinanceLoansSheet
+                      variant="cards"
+                      loans={cardLoans}
+                      onEditLoan={handleEditLoanFromSheet}
+                      onDeleteLoan={handleDeleteLoanFromSheet}
+                    />
+
+                    {/* Top 3 Upcoming Repayments (Cards) */}
+                    <UpcomingRepaymentsSheet
+                      variant="cards"
+                      loans={cardLoans}
+                      todayKey={todayKey}
+                      onEditLoan={handleEditLoanFromSheet}
+                      onDeleteLoan={handleDeleteLoanFromSheet}
+                    />
+                  </>
+                ) : (
+                  <>
+                    {/* Compact Horizontal 1-Lane Friends Carousel (Borrow Money) */}
+                    <FinanceFriendsCarousel
+                      hideHeader
+                      friends={friends}
+                      onSelectFriend={(friend) => setBorrowFriend(friend)}
+                      onAddFriend={() => setAddFriendModalOpen(true)}
+                    />
+
+                    {/* Minimizable Simplified Sheet: Friends loan */}
+                    <FinanceLoansSheet
+                      variant="friends"
+                      loans={friendLoans}
+                      onEditLoan={handleEditLoanFromSheet}
+                      onDeleteLoan={handleDeleteLoanFromSheet}
+                    />
+
+                    {/* Top 3 Upcoming Repayments (Friends) */}
+                    <UpcomingRepaymentsSheet
+                      variant="friends"
+                      loans={friendLoans}
+                      todayKey={todayKey}
+                      onEditLoan={handleEditLoanFromSheet}
+                      onDeleteLoan={handleDeleteLoanFromSheet}
+                    />
+                  </>
+                )}
+              </motion.div>
             </section>
-
-            {/* Section 2B: Combined Mini Cashflow Across All Credit Cards (Above All Cards Timeline) */}
-            <CreditCardsMiniCashflow
-              mode="all"
-              creditCards={creditCards}
-              financeTransactions={financeTransactions}
-              cashflowTransactions={transactions}
-              hiddenIds={hiddenIds}
-              todayKey={todayKey}
-              onSelectCard={(cardId) => handleSelectFocus({ kind: 'card', id: cardId })}
-            />
-
-            {/* Section 3: All Credit Cards — Transactions & Due Dates (Replaces Loan & Debt Apps) */}
-            <AllCreditCardsTimeline
-              creditCards={creditCards}
-              financeTransactions={financeTransactions}
-              savingsApps={savingsBanks}
-              todayKey={todayKey}
-              cardsCashflowSyncEnabled={cardsCashflowSyncEnabled}
-              onSelectCard={(cardId) => handleSelectFocus({ kind: 'card', id: cardId })}
-              onOpenAddCard={() => onOpenCardsModal(null)}
-            />
-
-            {/* Section 4: Compact Horizontal 1-Lane Friends Carousel (Borrow Money) */}
-            <FinanceFriendsCarousel
-              friends={friends}
-              onSelectFriend={(friend) => setBorrowFriend(friend)}
-              onAddFriend={() => setAddFriendModalOpen(true)}
-            />
-
-            {/* Section 5: Friends-Only Cashflow (All Friend Borrowing Inflows & Due Dates) */}
-            <FriendsBorrowCashflow
-              friends={friends}
-              transactions={transactions}
-              savingsApps={savingsBanks}
-              hiddenIds={hiddenIds}
-              todayKey={todayKey}
-              onSelectFriendToBorrow={(friend) => setBorrowFriend(friend)}
-              onEditTransaction={onEditTransaction}
-              onDeleteTransaction={(tx) => {
-                const friendName =
-                  friends.find((f) => f.id === tx.sourceId)?.name ?? 'Friend';
-                setPendingDeleteItem({
-                  accountName: `${friendName} (Friends Cashflow)`,
-                  row: {
-                    id: tx.id,
-                    origin: 'cashflow',
-                    date: tx.date,
-                    description: tx.description,
-                    subtitle: tx.type === 'inflow' ? 'Borrowed' : 'Due Date',
-                    signedDelta: tx.type === 'inflow' ? tx.amount : -tx.amount,
-                    isCreditLike: tx.type === 'inflow',
-                    isAdjustment: false,
-                    isFuture: tx.date > todayKey,
-                    isLockedAutomation: Boolean(tx.automationId),
-                    isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
-                    createdAt: tx.createdAt,
-                  },
-                });
-              }}
-            />
           </motion.div>
         )}
       </AnimatePresence>

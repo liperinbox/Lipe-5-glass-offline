@@ -7,12 +7,19 @@ export interface DeficitBankLedgerRow extends DeficitBankTransaction {
 
 export interface DeficitBankSummary {
   currentBalance: number;
+  businessProfit: number;
+  positiveSavedContribution: number;
+  positiveBusinessProfitContribution: number;
+  combinedCoverage: number;
   totalDeposited: number;
   totalWithdrawn: number;
   goalAmount: number;
   remainingToGoal: number;
   excessOverGoal: number;
   progressPct: number;
+  leftTubePct: number;
+  rightTubePct: number;
+  streamsMeet: boolean;
   isGoalMet: boolean;
   rows: DeficitBankLedgerRow[];
   rowsNewestFirst: DeficitBankLedgerRow[];
@@ -20,6 +27,10 @@ export interface DeficitBankSummary {
 
 function roundMoney(value: number): number {
   return Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
+}
+
+function roundPct(value: number): number {
+  return Math.round(Math.min(100, Math.max(0, value)) * 100) / 100;
 }
 
 /**
@@ -34,14 +45,17 @@ export function getAutomatedDeficitGoal(lowestPoint?: LowestBalanceInfo | null):
 }
 
 /**
- * Computes the isolated Deficit Bank cashflow running balance and goal progress.
+ * Computes the isolated Deficit Bank cashflow running balance and dual-stream goal progress
+ * combining Deficit Bank saved balance (left stream) and Total Business Profit (right stream).
  * Completely independent from the main Cashflow ledger.
  */
 export function computeDeficitBankLedger(
   entries: DeficitBankTransaction[],
-  goalAmountInput: number
+  goalAmountInput: number,
+  businessProfitInput = 0
 ): DeficitBankSummary {
   const goalAmount = Math.max(0, roundMoney(goalAmountInput));
+  const businessProfit = roundMoney(businessProfitInput);
 
   const sorted = [...entries].sort((a, b) => {
     const dateDiff = a.date.localeCompare(b.date);
@@ -73,26 +87,55 @@ export function computeDeficitBankLedger(
   });
 
   const currentBalance = running;
+  const positiveSavedContribution = Math.max(0, currentBalance);
+  const positiveBusinessProfitContribution = Math.max(0, businessProfit);
+  const combinedCoverage = roundMoney(
+    positiveSavedContribution + positiveBusinessProfitContribution
+  );
+
   const remainingToGoal =
-    goalAmount > 0 ? Math.max(0, roundMoney(goalAmount - Math.max(0, currentBalance))) : 0;
+    goalAmount > 0 ? Math.max(0, roundMoney(goalAmount - combinedCoverage)) : 0;
   const excessOverGoal =
-    goalAmount > 0 && currentBalance > goalAmount
-      ? roundMoney(currentBalance - goalAmount)
+    goalAmount > 0 && combinedCoverage > goalAmount
+      ? roundMoney(combinedCoverage - goalAmount)
       : 0;
   const progressPct =
     goalAmount > 0
-      ? Math.min(100, Math.max(0, Math.round((currentBalance / goalAmount) * 100)))
+      ? Math.min(100, Math.max(0, Math.round((combinedCoverage / goalAmount) * 100)))
       : 0;
-  const isGoalMet = goalAmount > 0 && currentBalance >= goalAmount;
+  const isGoalMet = goalAmount > 0 && combinedCoverage >= goalAmount;
+
+  let leftTubePct = 0;
+  let rightTubePct = 0;
+  if (goalAmount > 0 && combinedCoverage > 0) {
+    if (combinedCoverage < goalAmount) {
+      leftTubePct = roundPct((positiveSavedContribution / goalAmount) * 100);
+      rightTubePct = roundPct((positiveBusinessProfitContribution / goalAmount) * 100);
+    } else {
+      // Combined funds meet or exceed 100% of goal: streams meet cleanly in proportional share
+      leftTubePct = roundPct((positiveSavedContribution / combinedCoverage) * 100);
+      rightTubePct = roundPct(100 - leftTubePct);
+    }
+  }
+
+  const streamsMeet =
+    isGoalMet && positiveSavedContribution > 0 && positiveBusinessProfitContribution > 0;
 
   return {
     currentBalance,
+    businessProfit,
+    positiveSavedContribution,
+    positiveBusinessProfitContribution,
+    combinedCoverage,
     totalDeposited,
     totalWithdrawn,
     goalAmount,
     remainingToGoal,
     excessOverGoal,
     progressPct,
+    leftTubePct,
+    rightTubePct,
+    streamsMeet,
     isGoalMet,
     rows,
     rowsNewestFirst: [...rows].reverse(),

@@ -191,6 +191,7 @@ function UserLedgerWorkspace() {
   const [cardsModalOpen, setCardsModalOpen] = useState(false);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [pendingFinanceCardId, setPendingFinanceCardId] = useState<string | null>(null);
+  const [pendingEditBusinessLoanId, setPendingEditBusinessLoanId] = useState<string | null>(null);
   const [automationModalOpen, setAutomationModalOpen] = useState(false);
   const [focusedAutomationId, setFocusedAutomationId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -2767,19 +2768,35 @@ function UserLedgerWorkspace() {
     });
   };
 
-  const handleDeleteFinanceTransaction = (txId: string) => {
+  const handleDeleteFinanceTransaction = (
+    txId: string,
+    deleteInstallmentGroup = false
+  ) => {
     if (!isAdmin) return;
     const removedCashflowIds = new Set<string>();
     commitStateChange((prev) => {
       const list = prev.financeTransactions ?? [];
       const target = list.find((item) => item.id === txId);
       const idsToDelete = new Set<string>([txId]);
+      if (deleteInstallmentGroup && target?.installmentGroupId) {
+        for (const item of list) {
+          if (
+            item.installmentGroupId === target.installmentGroupId &&
+            item.bankAppId === target.bankAppId
+          ) {
+            idsToDelete.add(item.id);
+          }
+        }
+      }
       if (target?.pairedEntryId) {
         idsToDelete.add(target.pairedEntryId);
       }
       for (const item of list) {
-        if (item.pairedEntryId === txId) {
+        if (item.pairedEntryId && idsToDelete.has(item.pairedEntryId)) {
           idsToDelete.add(item.id);
+        }
+        if (idsToDelete.has(item.id) && item.pairedEntryId) {
+          idsToDelete.add(item.pairedEntryId);
         }
       }
 
@@ -3512,6 +3529,12 @@ function UserLedgerWorkspace() {
               }}
               initialFocusCardId={pendingFinanceCardId}
               onConsumeInitialFocusCard={() => setPendingFinanceCardId(null)}
+              onEditBusinessLoan={(loanId) => {
+                setPendingEditBusinessLoanId(loanId);
+                setActiveTab('business');
+                scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onDeleteBusinessLoan={handleDeleteBusinessLoan}
             />
           )}
 
@@ -3531,6 +3554,8 @@ function UserLedgerWorkspace() {
                 setFocusedCardId(focusId);
                 setCardsModalOpen(true);
               }}
+              initialEditLoanId={pendingEditBusinessLoanId}
+              onConsumeInitialEditLoan={() => setPendingEditBusinessLoanId(null)}
             />
           )}
 

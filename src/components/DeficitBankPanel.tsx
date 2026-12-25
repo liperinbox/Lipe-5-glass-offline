@@ -25,6 +25,7 @@ import {
 interface DeficitBankGreenCardProps {
   transactions: DeficitBankTransaction[];
   lowestPoint: LowestBalanceInfo | null;
+  businessProfit?: number;
   interactive?: boolean;
   onOpenCashflow?: (initialAction?: TransactionType) => void;
 }
@@ -32,13 +33,14 @@ interface DeficitBankGreenCardProps {
 export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
   transactions,
   lowestPoint,
+  businessProfit = 0,
   interactive = true,
   onOpenCashflow,
 }) => {
   const goalAmount = useMemo(() => getAutomatedDeficitGoal(lowestPoint), [lowestPoint]);
   const summary = useMemo(
-    () => computeDeficitBankLedger(transactions, goalAmount),
-    [transactions, goalAmount]
+    () => computeDeficitBankLedger(transactions, goalAmount, businessProfit),
+    [transactions, goalAmount, businessProfit]
   );
 
   const deficitDateText =
@@ -140,21 +142,69 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
           </div>
         </div>
 
-        {/* Progress Bar */}
+        {/* Straight Horizontal Dual-Stream Liquid Tube */}
         <div className="mt-3.5">
-          <div className="h-2 w-full rounded-full bg-black/22 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-200 to-white transition-all duration-300"
-              style={{ width: `${summary.progressPct}%` }}
-            />
+          <div
+            className="deficit-liquid-tube"
+            role="progressbar"
+            aria-label="Combined Deficit Bank savings and business profit coverage toward peak deficit goal"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={summary.progressPct}
+          >
+            {summary.leftTubePct > 0 && (
+              <div
+                className={`deficit-liquid-stream-left ${
+                  summary.streamsMeet ? 'rounded-l-full' : 'rounded-full'
+                }`}
+                style={{ width: `${summary.leftTubePct}%` }}
+              />
+            )}
+            {summary.rightTubePct > 0 && (
+              <div
+                className={`deficit-liquid-stream-right ${
+                  summary.streamsMeet ? 'rounded-r-full' : 'rounded-full'
+                }`}
+                style={{ width: `${summary.rightTubePct}%` }}
+              />
+            )}
+            {summary.streamsMeet && (
+              <div
+                aria-hidden="true"
+                className="deficit-liquid-seam"
+                style={{ left: `${summary.leftTubePct}%` }}
+              />
+            )}
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-emerald-50/90">
+
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-emerald-50/95">
             <span className="truncate">{progressCaption}</span>
             <span className="font-mono tabular-nums font-semibold shrink-0">
               {summary.goalAmount > 0
                 ? `${summary.progressPct}%`
                 : `${summary.rows.length} ${summary.rows.length === 1 ? 'entry' : 'entries'}`}
             </span>
+          </div>
+
+          <div className="mt-1.5 pt-1.5 border-t border-white/15 flex items-center justify-between gap-3 text-[11px]">
+            <div className="min-w-0 truncate text-emerald-100/95">
+              <span>Saved</span>
+              <span aria-hidden="true" className="mx-1 opacity-70">·</span>
+              <span className="font-mono tabular-nums font-semibold text-white">
+                {formatPeso(summary.currentBalance)}
+              </span>
+            </div>
+            <div className="min-w-0 truncate text-right text-[#FEF08A]">
+              <span>Business profit</span>
+              <span aria-hidden="true" className="mx-1 opacity-75">·</span>
+              <span className="font-mono tabular-nums font-semibold text-[#FEF9C3]">
+                {summary.businessProfit > 0
+                  ? `+${formatPeso(summary.businessProfit)}`
+                  : summary.businessProfit < 0
+                    ? `−${formatPeso(Math.abs(summary.businessProfit))}`
+                    : formatPeso(0)}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -165,6 +215,7 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
 interface DeficitBankCashflowViewProps {
   transactions: DeficitBankTransaction[];
   lowestPoint: LowestBalanceInfo | null;
+  businessProfit?: number;
   todayKey: string;
   initialType?: TransactionType;
   onAddTransaction: (payload: {
@@ -188,6 +239,7 @@ interface DeficitBankCashflowViewProps {
 export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = ({
   transactions,
   lowestPoint,
+  businessProfit = 0,
   todayKey,
   initialType = 'inflow',
   onAddTransaction,
@@ -203,8 +255,8 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
 
   const goalAmount = useMemo(() => getAutomatedDeficitGoal(lowestPoint), [lowestPoint]);
   const summary = useMemo(
-    () => computeDeficitBankLedger(transactions, goalAmount),
-    [transactions, goalAmount]
+    () => computeDeficitBankLedger(transactions, goalAmount, businessProfit),
+    [transactions, goalAmount, businessProfit]
   );
 
   const resetForm = (nextType: TransactionType = 'inflow') => {
@@ -258,6 +310,7 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
       <DeficitBankGreenCard
         transactions={transactions}
         lowestPoint={lowestPoint}
+        businessProfit={businessProfit}
         interactive={false}
       />
 

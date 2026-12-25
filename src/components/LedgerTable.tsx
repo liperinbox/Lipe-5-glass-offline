@@ -34,7 +34,11 @@ import {
   UserCategory,
   UserFriend,
 } from '../types/ledger';
-import { MiniCardArtwork } from '../utils/cardManagement';
+import {
+  CardPresetDefinition,
+  getCardPreset,
+  MiniCardArtwork,
+} from '../utils/cardManagement';
 import { getMonthName } from '../utils/date';
 import { formatPeso } from '../utils/currency';
 import {
@@ -95,6 +99,145 @@ interface LedgerTableProps {
   startingMonthKey: string;
   isRootStart?: boolean;
   onUpdateStartingBalance?: (monthKey: string, value: number, date?: string) => void;
+}
+
+interface CardDueRowTheme {
+  rowBg: string;
+  border: string;
+  text: string;
+  muted: string;
+  amount: string;
+  negativeText: string;
+  chevron: string;
+  chevronHover: string;
+  expandedRing: string;
+}
+
+function getCardDueRowTheme(
+  themeKey?: CardPresetDefinition['themeKey']
+): CardDueRowTheme {
+  switch (themeKey) {
+    case 'obsidian':
+      return {
+        rowBg: 'bg-[#121212] hover:bg-[#1E1E22]',
+        border: 'border-[#27272A]',
+        text: 'text-[#F8FAFC]',
+        muted: 'text-[#CBD5E1]',
+        amount: 'text-[#FFFFFF]',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-[#CCFF00]',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-white/25',
+      };
+    case 'rose':
+      return {
+        rowBg: 'bg-[#F8BBD0] hover:bg-[#F4A6C1]',
+        border: 'border-[#F48FB1]',
+        text: 'text-[#1E293B]',
+        muted: 'text-[#831843]',
+        amount: 'text-[#831843]',
+        negativeText: 'text-[#DC2626]',
+        chevron: 'text-[#831843]',
+        chevronHover: 'hover:bg-[#831843]/10',
+        expandedRing: 'ring-1 ring-inset ring-[#831843]/30',
+      };
+    case 'amber':
+      return {
+        rowBg: 'bg-[#EA580C] hover:bg-[#DC4F08]',
+        border: 'border-[#C2410C]',
+        text: 'text-white',
+        muted: 'text-[#FFEDD5]',
+        amount: 'text-white',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-white',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-white/30',
+      };
+    case 'sky':
+      return {
+        rowBg: 'bg-[#BAE6FD] hover:bg-[#9FDDFB]',
+        border: 'border-[#7DD3FC]',
+        text: 'text-[#0C4A6E]',
+        muted: 'text-[#0369A1]',
+        amount: 'text-[#0C4A6E]',
+        negativeText: 'text-[#DC2626]',
+        chevron: 'text-[#0284C7]',
+        chevronHover: 'hover:bg-[#0284C7]/12',
+        expandedRing: 'ring-1 ring-inset ring-[#0284C7]/35',
+      };
+    case 'yellow':
+      return {
+        rowBg: 'bg-[#FEF08A] hover:bg-[#FDE668]',
+        border: 'border-[#FDE047]',
+        text: 'text-[#422006]',
+        muted: 'text-[#854D0E]',
+        amount: 'text-[#422006]',
+        negativeText: 'text-[#DC2626]',
+        chevron: 'text-[#A16207]',
+        chevronHover: 'hover:bg-[#A16207]/12',
+        expandedRing: 'ring-1 ring-inset ring-[#A16207]/35',
+      };
+    case 'blood':
+      return {
+        rowBg: 'bg-[#990F1B] hover:bg-[#820C16]',
+        border: 'border-[#7F1D1D]',
+        text: 'text-white',
+        muted: 'text-[#FFE4E6]',
+        amount: 'text-white',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-[#FECDD3]',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-white/30',
+      };
+    case 'coral':
+      return {
+        rowBg: 'bg-[#FF6B00] hover:bg-[#EA580C]',
+        border: 'border-[#EA580C]',
+        text: 'text-white',
+        muted: 'text-[#FFEDD5]',
+        amount: 'text-white',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-white',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-white/30',
+      };
+    case 'midnight':
+      return {
+        rowBg: 'bg-[#081B33] hover:bg-[#0D2747]',
+        border: 'border-[#164E63]',
+        text: 'text-[#ECFEFF]',
+        muted: 'text-[#A5F3FC]',
+        amount: 'text-[#ECFEFF]',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-[#00F0FF]',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-[#00F0FF]/35',
+      };
+    case 'emerald':
+      return {
+        rowBg: 'bg-[#0F172A] hover:bg-[#1E293B]',
+        border: 'border-[#1E293B]',
+        text: 'text-[#F8FAFC]',
+        muted: 'text-[#A7F3D0]',
+        amount: 'text-[#F8FAFC]',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-[#00D66C]',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-[#00D66C]/35',
+      };
+    default:
+      return {
+        rowBg: 'bg-[#121212] hover:bg-[#1E1E22]',
+        border: 'border-[#27272A]',
+        text: 'text-white',
+        muted: 'text-slate-300',
+        amount: 'text-white',
+        negativeText: 'text-[#FEF08A]',
+        chevron: 'text-white',
+        chevronHover: 'hover:bg-white/15',
+        expandedRing: 'ring-1 ring-inset ring-white/25',
+      };
+  }
 }
 
 type OptionsFilterValue = 'all' | TransactionSourceKind | 'favorite' | 'loan';
@@ -664,8 +807,8 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   );
 
   const groupedTimelineEntries = useMemo<GroupedTimelineEntry[]>(
-    () => buildGroupedTimelineEntries(timelineEntries, resolveRowTag, hiddenIds, todayKey),
-    [timelineEntries, resolveRowTag, hiddenIds, todayKey]
+    () => buildGroupedTimelineEntries(timelineEntries, resolveRowTag, hiddenIds, todayKey, cards),
+    [timelineEntries, resolveRowTag, hiddenIds, todayKey, cards]
   );
 
   useLayoutEffect(() => {
@@ -2849,6 +2992,169 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                       if (entry.kind === 'group') {
                         const isExpanded = expandedGroupKeys.has(entry.key);
                         const isPastDate = entry.date < todayKey;
+                        const allGroupSelected =
+                          entry.selectableIds.length > 0 &&
+                          entry.selectableIds.every((id) => selectedIds.has(id));
+                        const someGroupSelected =
+                          !allGroupSelected &&
+                          entry.selectableIds.some((id) => selectedIds.has(id));
+                        const isPartingBelow = partingBelowKeys.has(entry.key);
+
+                        if (entry.groupKind === 'card-due') {
+                          const dueCard = entry.cardId ? cardMap.get(entry.cardId) : undefined;
+                          const duePreset = dueCard ? getCardPreset(dueCard.presetId) : undefined;
+                          const theme = getCardDueRowTheme(duePreset?.themeKey);
+                          const displayCardName = dueCard?.name ?? entry.cardName ?? 'Card';
+                          const itemCountLabel =
+                            entry.children.length === 1
+                              ? '1 item'
+                              : `${entry.children.length} items`;
+
+                          return (
+                            <React.Fragment key={entry.key}>
+                              <tr
+                                data-tx-group-key={entry.key}
+                                data-tx-date={entry.date}
+                                onClick={() => handleGroupRowClick(entry)}
+                                className={`text-[11px] leading-none transition-all duration-200 ease-out cursor-pointer ${
+                                  isSelectionMode ? 'select-none' : ''
+                                } ${
+                                  isPastDate && !allGroupSelected && !isExpanded
+                                    ? 'opacity-[0.88] hover:opacity-100'
+                                    : ''
+                                } ${theme.rowBg} ${theme.text} ${
+                                  allGroupSelected
+                                    ? 'ring-2 ring-inset ring-[#31b5ff]'
+                                    : isExpanded
+                                      ? theme.expandedRing
+                                      : ''
+                                } ${isPartingBelow ? 'cashflow-copy-part-below' : ''}`}
+                              >
+                                {/* 1. Date */}
+                                <td
+                                  className={`py-1 pl-4 pr-1 border-b ${theme.border} font-mono tabular-nums text-[10px] font-bold whitespace-nowrap w-px`}
+                                  title={`${displayCardName} Due Date · ${entry.date}`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    {isSelectionMode &&
+                                      (entry.selectableIds.length === 0 ? (
+                                        <Repeat className={`w-3 h-3 shrink-0 ${theme.muted}`} />
+                                      ) : (
+                                        <CheckCircle2
+                                          className={`w-3 h-3 shrink-0 transition-colors ${
+                                            allGroupSelected
+                                              ? theme.chevron
+                                              : someGroupSelected
+                                                ? theme.text
+                                                : theme.muted
+                                          }`}
+                                        />
+                                      ))}
+                                    <span>{formatDayOfMonth(entry.date)}</span>
+                                  </span>
+                                </td>
+
+                                {/* 2. Card Mini Artwork */}
+                                <td
+                                  className={`py-1 pl-1 pr-1.5 border-b ${theme.border} whitespace-nowrap w-px`}
+                                >
+                                  {dueCard ? (
+                                    <span
+                                      className="inline-flex items-center shrink-0"
+                                      title={displayCardName}
+                                    >
+                                      <MiniCardArtwork
+                                        presetId={dueCard.presetId}
+                                        className="w-[22px] h-[14px] rounded-[3px] ring-1 ring-white/40"
+                                      />
+                                    </span>
+                                  ) : (
+                                    <Layers className={`w-3 h-3 shrink-0 ${theme.muted}`} />
+                                  )}
+                                </td>
+
+                                {/* 3. Combined To-Pay Amount */}
+                                <td
+                                  className={`py-1 pl-1.5 pr-2 border-b ${theme.border} text-left font-mono tabular-nums text-[11px] font-bold whitespace-nowrap w-px ${theme.amount}`}
+                                >
+                                  -{formatPeso(entry.sumAmount)}
+                                </td>
+
+                                {/* 4. Ending Running Balance */}
+                                <td
+                                  className={`py-1 pl-2 pr-3 border-b ${theme.border} text-right font-mono tabular-nums text-[10.5px] font-bold whitespace-nowrap w-px ${
+                                    entry.isNegativeBalance ? theme.negativeText : theme.muted
+                                  }`}
+                                >
+                                  {formatPeso(entry.endingBalance)}
+                                </td>
+
+                                {/* 5. Card Name & Due Summary */}
+                                <td className={`py-1 pl-3 pr-2 border-b ${theme.border}`}>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-semibold truncate max-w-[200px] lg:max-w-[280px]">
+                                      {displayCardName}
+                                    </span>
+                                    <span aria-hidden="true" className={`opacity-65 ${theme.muted}`}>
+                                      ·
+                                    </span>
+                                    <span className={`font-medium whitespace-nowrap ${theme.muted}`}>
+                                      Due
+                                    </span>
+                                    <span aria-hidden="true" className={`opacity-65 ${theme.muted}`}>
+                                      ·
+                                    </span>
+                                    <span className={`font-medium whitespace-nowrap ${theme.muted}`}>
+                                      {itemCountLabel}
+                                    </span>
+                                    {entry.isNegativeBalance && (
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 text-[9.5px] font-semibold shrink-0 ml-1 ${theme.negativeText}`}
+                                        title="Negative running balance warning"
+                                      >
+                                        <AlertTriangle className="w-2.5 h-2.5" />
+                                        Negative
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+
+                                {/* 6. Expand / Minimize Control */}
+                                <td
+                                  className={`py-1 pl-1.5 pr-4 border-b ${theme.border} text-right w-px`}
+                                >
+                                  <div className="inline-flex items-center justify-end min-h-[20px]">
+                                    <button
+                                      type="button"
+                                      aria-expanded={isExpanded}
+                                      aria-label={
+                                        isExpanded
+                                          ? `Minimize ${displayCardName} due transactions on ${formatHumanDate(entry.date)}`
+                                          : `Show ${displayCardName} due transactions on ${formatHumanDate(entry.date)}`
+                                      }
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleGroupExpanded(entry);
+                                      }}
+                                      className={`inline-flex items-center justify-center w-5 h-5 rounded-md transition-colors cursor-pointer ${theme.chevron} ${theme.chevronHover}`}
+                                    >
+                                      {isExpanded ? (
+                                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                              {isExpanded &&
+                                entry.children.map((childRow) =>
+                                  renderDesktopTxRow(childRow, `tx-${childRow.id}`, true)
+                                )}
+                            </React.Fragment>
+                          );
+                        }
+
                         const firstRow = entry.children[0];
                         const assignedItem =
                           firstRow.sourceKind && firstRow.sourceId
@@ -2868,13 +3174,6 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                 undefined,
                                 firstRow.sourceKind
                               ));
-                        const allGroupSelected =
-                          entry.selectableIds.length > 0 &&
-                          entry.selectableIds.every((id) => selectedIds.has(id));
-                        const someGroupSelected =
-                          !allGroupSelected &&
-                          entry.selectableIds.some((id) => selectedIds.has(id));
-                        const isPartingBelow = partingBelowKeys.has(entry.key);
                         const cellPy = isPastDate ? 'py-1.5' : 'py-2';
 
                         return (
@@ -3666,6 +3965,123 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                     if (entry.kind === 'group') {
                       const isExpanded = expandedGroupKeys.has(entry.key);
                       const isPastDate = entry.date < todayKey;
+                      const allGroupSelected =
+                        entry.selectableIds.length > 0 &&
+                        entry.selectableIds.every((id) => selectedIds.has(id));
+                      const someGroupSelected =
+                        !allGroupSelected &&
+                        entry.selectableIds.some((id) => selectedIds.has(id));
+                      const isPartingBelow = partingBelowKeys.has(entry.key);
+
+                      if (entry.groupKind === 'card-due') {
+                        const dueCard = entry.cardId ? cardMap.get(entry.cardId) : undefined;
+                        const duePreset = dueCard ? getCardPreset(dueCard.presetId) : undefined;
+                        const theme = getCardDueRowTheme(duePreset?.themeKey);
+                        const displayCardName = dueCard?.name ?? entry.cardName ?? 'Card';
+                        const itemCountLabel =
+                          entry.children.length === 1
+                            ? '1 item'
+                            : `${entry.children.length} items`;
+
+                        return (
+                          <React.Fragment key={entry.key}>
+                            <button
+                              type="button"
+                              data-tx-group-key={entry.key}
+                              data-tx-date={entry.date}
+                              aria-expanded={isExpanded}
+                              aria-label={
+                                isExpanded
+                                  ? `Minimize ${displayCardName} due transactions on ${formatHumanDate(entry.date)}`
+                                  : `Show ${displayCardName} due transactions on ${formatHumanDate(entry.date)}`
+                              }
+                              onClick={() => handleGroupRowClick(entry)}
+                              className={`w-full text-left px-3.5 py-1.5 min-h-[34px] border-b ${theme.border} transition-all duration-200 ease-out cursor-pointer ${
+                                isSelectionMode ? 'select-none' : ''
+                              } ${
+                                isPastDate && !allGroupSelected && !isExpanded
+                                  ? 'opacity-[0.88] active:opacity-100'
+                                  : ''
+                              } ${theme.rowBg} ${theme.text} ${
+                                allGroupSelected
+                                  ? 'ring-2 ring-inset ring-[#31b5ff]'
+                                  : isExpanded
+                                    ? theme.expandedRing
+                                    : ''
+                              } ${isPartingBelow ? 'cashflow-copy-part-below' : ''}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                  {isSelectionMode &&
+                                    (entry.selectableIds.length === 0 ? (
+                                      <Repeat className={`w-3 h-3 shrink-0 ${theme.muted}`} />
+                                    ) : (
+                                      <CheckCircle2
+                                        className={`w-3 h-3 shrink-0 transition-colors ${
+                                          allGroupSelected
+                                            ? theme.chevron
+                                            : someGroupSelected
+                                              ? theme.text
+                                              : theme.muted
+                                        }`}
+                                      />
+                                    ))}
+                                  <span className="inline-flex items-center justify-center min-w-[22px] text-[10px] font-bold font-mono tabular-nums -ml-0.5 shrink-0">
+                                    {formatDayOfMonth(entry.date)}
+                                  </span>
+                                  {dueCard ? (
+                                    <MiniCardArtwork
+                                      presetId={dueCard.presetId}
+                                      className="w-[20px] h-[13px] rounded-[3px] ring-1 ring-white/40 shrink-0"
+                                    />
+                                  ) : (
+                                    <Layers className={`w-3.5 h-3.5 shrink-0 ${theme.muted}`} />
+                                  )}
+                                  <span className="text-[11px] font-semibold truncate leading-none">
+                                    {displayCardName}
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`text-[10px] opacity-65 shrink-0 ${theme.muted}`}
+                                  >
+                                    ·
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-medium whitespace-nowrap shrink-0 ${theme.muted}`}
+                                  >
+                                    Due · {itemCountLabel}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`text-[11px] font-mono tabular-nums font-bold ${theme.amount}`}
+                                  >
+                                    -{formatPeso(entry.sumAmount)}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-mono tabular-nums font-semibold ${
+                                      entry.isNegativeBalance ? theme.negativeText : theme.muted
+                                    }`}
+                                  >
+                                    {formatPeso(entry.endingBalance)}
+                                  </span>
+                                  {isExpanded ? (
+                                    <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${theme.chevron}`} />
+                                  ) : (
+                                    <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${theme.chevron}`} />
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                            {isExpanded &&
+                              entry.children.map((childRow) =>
+                                renderMobileTxRow(childRow, `tx-${childRow.id}`, true)
+                              )}
+                          </React.Fragment>
+                        );
+                      }
+
                       const firstRow = entry.children[0];
                       const assignedItem =
                         firstRow.sourceKind && firstRow.sourceId
@@ -3686,13 +4102,6 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                               firstRow.sourceKind
                             ));
                       const displayTagName = assignedItem?.name ?? entry.tagName;
-                      const allGroupSelected =
-                        entry.selectableIds.length > 0 &&
-                        entry.selectableIds.every((id) => selectedIds.has(id));
-                      const someGroupSelected =
-                        !allGroupSelected &&
-                        entry.selectableIds.some((id) => selectedIds.has(id));
-                      const isPartingBelow = partingBelowKeys.has(entry.key);
 
                       return (
                         <React.Fragment key={entry.key}>

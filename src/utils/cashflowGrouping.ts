@@ -1,4 +1,5 @@
-import { ComputedTransactionRow, TransactionType } from '../types/ledger';
+import { ComputedTransactionRow, TransactionType, UserCard } from '../types/ledger';
+import { buildDateForMonthDay } from './cardManagement';
 
 export type CashflowTimelineItem =
   | {
@@ -31,8 +32,16 @@ export interface ResolvedRowTag {
 
 export interface CashflowMergedGroupEntry {
   kind: 'group';
-  /** 'date' when all entries on a past date (< todayKey) are merged into 1 row; 'tag' for same-tag same-type merges */
-  groupKind: 'tag' | 'date';
+  /**
+   * 'card-due' for a user-made card's due date row (1+ due-to-pay outflows on that card's due date);
+   * 'date' when all entries on a past date (< todayKey) are merged into 1 row;
+   * 'tag' for same-tag same-type merges on today/future dates.
+   */
+  groupKind: 'tag' | 'date' | 'card-due';
+  /** Linked user card ID when groupKind === 'card-due' */
+  cardId?: string;
+  /** Linked user card display name when groupKind === 'card-due' */
+  cardName?: string;
   key: string;
   date: string;
   monthKey: string;
@@ -124,13 +133,19 @@ function buildDescriptionPreview(
  * Groups Cashflow timeline entries within continuous segments (separated by `today`
  * or `monthKey` boundaries):
  *
- * 1. Past dates (`todayKey` provided and `row.date < todayKey`):
- *    Whenever 2+ active entries occur on the same past date, ALL entries on that date
- *    merge into 1 collapsible row (even across different tags, untagged entries, or
- *    inflow/outflow directions), with net amount and ending Net Balance.
+ * 1. User-made Card Due Dates (`cards` provided):
+ *    Whenever 1+ active due-to-pay outflows for a user-made card fall on that card's
+ *    exact monthly due date (`buildDateForMonthDay(monthKey, card.dueDay ?? 20)`),
+ *    they collapse into a single thinner, card-colored collapsible row showing the
+ *    combined to-pay amount for that card on that due date. Only appears if there is
+ *    at least 1 active transaction due on that specific due date.
  *
- * 2. Today & future dates (or when `todayKey` is omitted):
- *    Groups 2+ active entries whenever they share:
+ * 2. Past dates (`todayKey` provided and `row.date < todayKey`):
+ *    Whenever 2+ remaining active entries occur on the same past date, ALL entries
+ *    on that date merge into 1 collapsible row, with net amount and ending Net Balance.
+ *
+ * 3. Today & future dates (or when `todayKey` is omitted):
+ *    Groups 2+ remaining active entries whenever they share:
  *    - the exact same `date` (YYYY-MM-DD)
  *    - the exact same resolved tag (`tagKey`, covering same tag name or logo)
  *    - the exact same transaction `type` ('inflow' with inflows, 'outflow' with outflows)
@@ -141,8 +156,25 @@ export function buildGroupedTimelineEntries(
   entries: CashflowTimelineItem[],
   resolveTag: (row: ComputedTransactionRow) => ResolvedRowTag | null,
   hiddenIds?: Set<string>,
-  todayKey?: string
+  todayKey?: string,
+  cards?: UserCard[]
 ): GroupedTimelineEntry[] {
+  const dueCardById = new Map<string, { card: UserCard; dueDay: number }>();
+  if (cards && cards.length > 0) {
+    for (const c of cards) {
+      if (c.kind === 'credit') {
+        dueCardById.set(c.id, { card: c, dueDay: c.dueDay ?? 20 });
+      } else if (
+        typeof c.dueDay === 'number' &&
+        Number.isInteger(c.dueDay) &&
+        c.dueDay >= 1 &&
+        c.dueDay <= 31
+      ) {
+        dueCardById.set(c.id, { card: c, dueDay: c.dueDay });
+      }
+    }
+  }
+
   const result: GroupedTimelineEntry[] = [];
 
   // Process continuous runs that share no `today` or month boundary crossings
@@ -172,7 +204,9 @@ export function buildGroupedTimelineEntries(
     const buckets = new Map<
       string,
       {
-        groupKind: 'tag' | 'date';
+        groupKind: 'tag' | 'date' | 'card-due';
+        cardId?: string;
+        cardName?: string;
         tagKey: string;
         tagName: string;
         date: string;
@@ -190,6 +224,45 @@ export function buildGroupedTimelineEntries(
       if (isHidden || row.isCreditDisplayOnly) return;
 
       const resolved = resolveTag(row);
+
+      // Priority 1: User-made card due-date outflows (1+ items -> single card-colored collapsible row)
+      const candidateCardId = row.cardId ?? row.cardPaymentForCardId;
+      if (
+        dueCardById.size > 0 &&
+        candidateCardId &&
+        row.type === 'outflow' &&
+        !row.isCardCreditCharge
+      ) {
+        const dueCardInfo = dueCardById.get(candidateCardId);
+        if (dueCardInfo) {
+          const expectedDueDate = buildDateForMonthDay(row.monthKey, dueCardInfo.dueDay);
+          if (row.date === expectedDueDate) {
+            const bucketKey = `card-due::${row.date}::${dueCardInfo.card.id}`;
+            const existing = buckets.get(bucketKey);
+            if (existing) {
+              existing.children.push(row);
+              existing.resolvedTags.push(resolved);
+              existing.lastIndex = idx;
+            } else {
+              buckets.set(bucketKey, {
+                groupKind: 'card-due',
+                cardId: dueCardInfo.card.id,
+                cardName: dueCardInfo.card.name,
+                tagKey: `card-due:${dueCardInfo.card.id}`,
+                tagName: dueCardInfo.card.name,
+                date: row.date,
+                monthKey: row.monthKey,
+                type: 'outflow',
+                children: [row],
+                resolvedTags: [resolved],
+                lastIndex: idx,
+              });
+            }
+            return;
+          }
+        }
+      }
+
       const isPastDate = Boolean(todayKey && row.date < todayKey);
 
       if (isPastDate) {
@@ -242,7 +315,8 @@ export function buildGroupedTimelineEntries(
     const groupByAnchorIndex = new Map<number, CashflowMergedGroupEntry>();
 
     for (const [bucketKey, bucket] of buckets.entries()) {
-      if (bucket.children.length < 2) continue;
+      const minGroupSize = bucket.groupKind === 'card-due' ? 1 : 2;
+      if (bucket.children.length < minGroupSize) continue;
 
       const lastChild = bucket.children[bucket.children.length - 1];
       let totalInflow = 0;
@@ -302,6 +376,8 @@ export function buildGroupedTimelineEntries(
       groupByAnchorIndex.set(bucket.lastIndex, {
         kind: 'group',
         groupKind: bucket.groupKind,
+        ...(bucket.cardId ? { cardId: bucket.cardId } : {}),
+        ...(bucket.cardName ? { cardName: bucket.cardName } : {}),
         key: `group:${bucketKey}`,
         date: bucket.date,
         monthKey: bucket.monthKey,

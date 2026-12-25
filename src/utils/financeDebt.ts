@@ -9,10 +9,7 @@ import {
   computeBusinessLoanSchedule,
   resolveFundingSource,
 } from './businessLoanSync';
-import {
-  computeCreditCardMetrics,
-  computeIsolatedCreditCardMetrics,
-} from './cardManagement';
+import { computeIsolatedCreditCardMetrics } from './cardManagement';
 import {
   buildMainCashflowIndex,
   findLinkedMainCashflowTransaction,
@@ -21,6 +18,7 @@ import {
 
 export interface FinancePersonalDebtBreakdown {
   totalDebt: number;
+  personalLoansDebt: number;
   cardsDebt: number;
   friendsDebt: number;
   loanAppsDebt: number;
@@ -36,14 +34,35 @@ function roundPeso(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+function isBusinessFinanceTx(ft: FinanceBankTransaction): boolean {
+  return (
+    Boolean(ft.businessLoanId) ||
+    Boolean(ft.sellBusinessId) ||
+    ft.id.startsWith('bl_fin_') ||
+    ft.id.startsWith('sb_fin_')
+  );
+}
+
+function isBusinessCashflowTx(tx: Transaction): boolean {
+  return (
+    Boolean(tx.businessLoanId) ||
+    Boolean(tx.sellBusinessId) ||
+    tx.id.startsWith('bl_cf_') ||
+    tx.id.startsWith('sb_cf_')
+  );
+}
+
 /**
  * Computes personal Total Debt inside Finance from ONLY:
- * 1. Credit Cards (unpaid Finance charges + unpaid non-linked Cashflow card charges/loans)
- * 2. Friends (unpaid borrowed friend loan due outflows)
- * 3. Loan / Debt Apps (unpaid outflows tied to `kind === 'debt'` apps)
+ * 1. Personal Loans (with interest added):
+ *    - Unpaid Finance Credit Card Cash Loans (`isCashLoan === true`, using installment amounts incl. interest)
+ *    - Unpaid non-linked Cashflow personal loan due outflows (`isLoan` / `loanGroupId`, incl. interest)
+ *      across credit cards, loan/debt apps, or standalone personal loans
+ * 2. Money borrowed from Friends:
+ *    - Unpaid personal friend borrowing due outflows (`sourceKind === 'friend'`, incl. any interest)
  *
- * Strictly excludes all Business transactions (`businessLoanId`) and already-paid
- * main Cashflow outflows, with zero double-counting across categories.
+ * Strictly excludes all Business-related debt/loans (`businessLoanId`, `sellBusinessId`,
+ * `bl_*`, `sb_*`), regular non-loan card swipes/expenses, and already-paid outflows.
  */
 export function computeFinancePersonalDebt(params: {
   cards: UserCard[];
@@ -55,12 +74,23 @@ export function computeFinancePersonalDebt(params: {
 }): FinancePersonalDebtBreakdown {
   const { cards, apps, transactions, financeTransactions, todayKey, hiddenIds } = params;
 
-  const nonBusinessFinTxs = financeTransactions.filter(
-    (ft) => !ft.businessLoanId && !ft.sellBusinessId
+  const businessFinTxIds = new Set(
+    financeTransactions.filter(isBusinessFinanceTx).map((ft) => ft.id)
   );
-  const nonBusinessCashflowTxs = transactions.filter(
-    (tx) => !tx.businessLoanId && !tx.sellBusinessId
-  );
+  const businessLoanGroupIds = new Set<string>();
+  for (const tx of transactions) {
+    if (isBusinessCashflowTx(tx) && tx.loanGroupId) {
+      businessLoanGroupIds.add(tx.loanGroupId);
+    }
+  }
+
+  const nonBusinessFinTxs = financeTransactions.filter((ft) => !isBusinessFinanceTx(ft));
+  const nonBusinessCashflowTxs = transactions.filter((tx) => {
+    if (isBusinessCashflowTx(tx)) return false;
+    if (tx.linkedFinanceTxId && businessFinTxIds.has(tx.linkedFinanceTxId)) return false;
+    if (tx.loanGroupId && businessLoanGroupIds.has(tx.loanGroupId)) return false;
+    return true;
+  });
 
   const creditCards = cards.filter((c) => c.kind === 'credit');
   const creditCardIds = new Set(creditCards.map((c) => c.id));
@@ -69,9 +99,12 @@ export function computeFinancePersonalDebt(params: {
   const mainCashflowIndex = buildMainCashflowIndex(nonBusinessCashflowTxs);
   const countedCashflowTxIds = new Set<string>();
 
-  // 1. Credit Cards personal debt (excluding businessLoanId)
   let cardsDebt = 0;
+  let loanAppsDebt = 0;
+  let otherPersonalLoansDebt = 0;
+  let friendsDebt = 0;
 
+  // 1. Personal Credit Card Cash Loans from Finance (excluding regular card swipes & Business loans)
   for (const card of creditCards) {
     const finMetrics = computeIsolatedCreditCardMetrics(
       card,
@@ -80,91 +113,75 @@ export function computeFinancePersonalDebt(params: {
       nonBusinessCashflowTxs,
       hiddenIds
     );
-    const cfMetrics = computeCreditCardMetrics(
-      card,
-      nonBusinessCashflowTxs,
-      todayKey,
-      hiddenIds
-    );
-    cardsDebt = roundPeso(cardsDebt + finMetrics.unpaidCharges + cfMetrics.unpaidCharges);
 
-    // Mark every Finance-linked Cashflow tx on this card so Friends/Loan Apps never double-count it
     for (const ft of nonBusinessFinTxs) {
       if (ft.bankAppId !== card.id) continue;
+
       const linkedTx = findLinkedMainCashflowTransaction(ft, mainCashflowIndex);
       if (linkedTx) {
         countedCashflowTxIds.add(linkedTx.id);
       }
+      if (ft.linkedCashflowTxId) {
+        countedCashflowTxIds.add(ft.linkedCashflowTxId);
+      }
+
+      if (ft.hidden || ft.delta >= 0) continue;
+      if (ft.isCashLoan !== true) continue;
+
+      const isPaid =
+        finMetrics.entryStatusMap.get(ft.id) === 'paid' ||
+        (linkedTx ? isMainCashflowTransactionPaid(linkedTx, todayKey, hiddenIds) : false);
+
+      if (isPaid) continue;
+
+      // Linked Cashflow outflow or Finance installment delta already includes principal + interest
+      const installmentAmount = roundPeso(
+        linkedTx ? Math.abs(linkedTx.amount) : Math.abs(ft.delta)
+      );
+      if (installmentAmount > 0) {
+        cardsDebt = roundPeso(cardsDebt + installmentAmount);
+      }
     }
   }
 
-  // Also include unpaid non-linked Cashflow loans/outflows tagged to a Credit Card
-  // (computeCreditCardMetrics skips `tx.isLoan` and `tx.linkedFinanceTxId`, so handle `tx.isLoan` here
-  // and mark all non-linked credit-card outflows as counted)
+  // 2. Non-linked Cashflow Personal Loans (with interest) & Money Borrowed from Friends
   for (const tx of nonBusinessCashflowTxs) {
+    if (countedCashflowTxIds.has(tx.id)) continue;
     if (tx.hidden || hiddenIds?.has(tx.id)) continue;
-    if (tx.linkedFinanceTxId) {
-      // Already handled by Finance card metrics if belonging to a credit card
-      const finOwner = nonBusinessFinTxs.find((ft) => ft.id === tx.linkedFinanceTxId);
-      if (finOwner && creditCardIds.has(finOwner.bankAppId)) {
-        countedCashflowTxIds.add(tx.id);
-      }
-      continue;
-    }
-    if (!tx.cardId || !creditCardIds.has(tx.cardId)) continue;
     if (tx.type !== 'outflow') continue;
+    if (tx.isCreditDisplayOnly || tx.isCardCreditCharge) continue;
+    if (tx.linkedFinanceTxId) continue;
+
+    // Only personal loan / friend-borrowing repayment outflows count toward Total Debt
+    if (!tx.isLoan && !tx.loanGroupId) continue;
+
+    if (isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) continue;
+
+    const amount = roundPeso(Math.abs(tx.amount));
+    if (amount <= 0) continue;
 
     countedCashflowTxIds.add(tx.id);
 
-    if (tx.isLoan && !tx.isCreditDisplayOnly && !tx.isCardCreditCharge) {
-      if (!isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) {
-        cardsDebt = roundPeso(cardsDebt + tx.amount);
-      }
-    }
-  }
-
-  // 2. Friends personal debt (unpaid Friend borrowing due outflows, excluding businessLoanId)
-  let friendsDebt = 0;
-
-  for (const tx of nonBusinessCashflowTxs) {
-    if (countedCashflowTxIds.has(tx.id)) continue;
-    if (tx.hidden || hiddenIds?.has(tx.id)) continue;
-    if (tx.type !== 'outflow') continue;
-    if (tx.isCreditDisplayOnly || tx.isCardCreditCharge) continue;
-    if (!tx.isLoan && !tx.loanGroupId) continue;
-    if (tx.sourceKind !== 'friend' || !tx.sourceId) continue;
-
-    if (!isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) {
-      friendsDebt = roundPeso(friendsDebt + tx.amount);
-      countedCashflowTxIds.add(tx.id);
-    }
-  }
-
-  // 3. Loan / Debt Apps personal debt (unpaid outflows tied to `kind === 'debt'` apps, excluding businessLoanId)
-  let loanAppsDebt = 0;
-
-  for (const tx of nonBusinessCashflowTxs) {
-    if (countedCashflowTxIds.has(tx.id)) continue;
-    if (tx.hidden || hiddenIds?.has(tx.id)) continue;
-    if (tx.type !== 'outflow') continue;
-    if (tx.isCreditDisplayOnly || tx.isCardCreditCharge) continue;
-
-    const matchesDebtApp =
+    if (tx.sourceKind === 'friend' && Boolean(tx.sourceId)) {
+      friendsDebt = roundPeso(friendsDebt + amount);
+    } else if (tx.cardId && creditCardIds.has(tx.cardId)) {
+      cardsDebt = roundPeso(cardsDebt + amount);
+    } else if (
       (tx.paymentMethodAppId !== undefined && debtAppIds.has(tx.paymentMethodAppId)) ||
-      (tx.sourceKind === 'app' && tx.sourceId !== undefined && debtAppIds.has(tx.sourceId));
-
-    if (!matchesDebtApp) continue;
-
-    if (!isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) {
-      loanAppsDebt = roundPeso(loanAppsDebt + tx.amount);
-      countedCashflowTxIds.add(tx.id);
+      (tx.sourceKind === 'app' && tx.sourceId !== undefined && debtAppIds.has(tx.sourceId))
+    ) {
+      loanAppsDebt = roundPeso(loanAppsDebt + amount);
+    } else {
+      otherPersonalLoansDebt = roundPeso(otherPersonalLoansDebt + amount);
     }
   }
 
-  const totalDebt = roundPeso(cardsDebt + friendsDebt + loanAppsDebt);
+  const personalLoansDebt = roundPeso(cardsDebt + loanAppsDebt + otherPersonalLoansDebt);
+  const totalDebt = roundPeso(personalLoansDebt + friendsDebt);
 
   return {
     totalDebt,
+    personalLoansDebt,
     cardsDebt,
     friendsDebt,
     loanAppsDebt,

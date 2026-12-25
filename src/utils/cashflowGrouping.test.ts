@@ -518,3 +518,156 @@ test('keeps starting balance row first and unmerged ahead of transactions', () =
   assert.equal(grouped[1].kind, 'group');
 });
 
+test('creates a collapsible card-due row even for a single outflow on a user card due date and combines multiple due outflows for that card', () => {
+  const cards = [
+    {
+      id: 'card-obsidian',
+      kind: 'credit' as const,
+      presetId: 'credit-obsidian' as const,
+      name: 'Obsidian Visa',
+      variantColor: '#121212',
+      creditLimit: 50000,
+      dueDay: 20,
+      statementDay: 11,
+      createdAt: 1,
+    },
+    {
+      id: 'card-yellow',
+      kind: 'credit' as const,
+      presetId: 'credit-yellow' as const,
+      name: 'Butter Master',
+      variantColor: '#FEF08A',
+      creditLimit: 30000,
+      dueDay: 20,
+      statementDay: 10,
+      createdAt: 2,
+    },
+  ];
+
+  const rows: ComputedTransactionRow[] = [
+    // Non-due date transaction for card-obsidian (should NOT create card-due row)
+    makeRow({
+      id: 'non-due',
+      date: '2026-12-15',
+      type: 'outflow',
+      amount: 500,
+      runningBalance: 19500,
+      cardId: 'card-obsidian',
+      description: 'Early payment',
+    }),
+    // 2 due-date outflows for card-obsidian on Dec 20
+    makeRow({
+      id: 'obs-1',
+      date: '2026-12-20',
+      type: 'outflow',
+      amount: 1200,
+      runningBalance: 18300,
+      cardId: 'card-obsidian',
+      description: 'Groceries',
+    }),
+    makeRow({
+      id: 'obs-2',
+      date: '2026-12-20',
+      type: 'outflow',
+      amount: 800,
+      runningBalance: 17500,
+      cardId: 'card-obsidian',
+      description: 'Business Loan 1/3',
+    }),
+    // 1 due-date outflow for card-yellow on Dec 20 (single tx -> still gets its own card-due row!)
+    makeRow({
+      id: 'yel-1',
+      date: '2026-12-20',
+      type: 'outflow',
+      amount: 450,
+      runningBalance: 17050,
+      cardId: 'card-yellow',
+      description: 'Perfume Batch 1',
+    }),
+  ];
+
+  const grouped = buildGroupedTimelineEntries(
+    rows.map(toTxItem),
+    resolveTestTag,
+    undefined,
+    '2026-12-10',
+    cards
+  );
+
+  assert.equal(grouped.length, 3);
+  // First entry: non-due date stays ungrouped single tx
+  assert.equal(grouped[0].kind, 'tx');
+
+  // Second entry: Obsidian Visa combined due row
+  assert.equal(grouped[1].kind, 'group');
+  if (grouped[1].kind === 'group') {
+    assert.equal(grouped[1].groupKind, 'card-due');
+    assert.equal(grouped[1].cardId, 'card-obsidian');
+    assert.equal(grouped[1].sumAmount, 2000);
+    assert.equal(grouped[1].children.length, 2);
+    assert.equal(grouped[1].endingBalance, 17500);
+  }
+
+  // Third entry: Butter Master single-item due row
+  assert.equal(grouped[2].kind, 'group');
+  if (grouped[2].kind === 'group') {
+    assert.equal(grouped[2].groupKind, 'card-due');
+    assert.equal(grouped[2].cardId, 'card-yellow');
+    assert.equal(grouped[2].sumAmount, 450);
+    assert.equal(grouped[2].children.length, 1);
+    assert.equal(grouped[2].endingBalance, 17050);
+  }
+});
+
+test('does not create a card-due row when a card has only swipe-date credit charges or hidden transactions on its due date', () => {
+  const cards = [
+    {
+      id: 'card-sky',
+      kind: 'credit' as const,
+      presetId: 'credit-sky' as const,
+      name: 'Sky Card',
+      variantColor: '#BAE6FD',
+      creditLimit: 25000,
+      dueDay: 25,
+      statementDay: 15,
+      createdAt: 1,
+    },
+  ];
+
+  const rows: ComputedTransactionRow[] = [
+    makeRow({
+      id: 'swipe-only',
+      date: '2026-12-25',
+      type: 'outflow',
+      amount: 900,
+      runningBalance: 10000,
+      cardId: 'card-sky',
+      isCardCreditCharge: true,
+      description: 'Swipe display charge',
+    }),
+    makeRow({
+      id: 'hidden-due',
+      date: '2026-12-25',
+      type: 'outflow',
+      amount: 1500,
+      runningBalance: 10000,
+      cardId: 'card-sky',
+      isHidden: true,
+      description: 'Hidden charge',
+    }),
+  ];
+
+  const grouped = buildGroupedTimelineEntries(
+    rows.map(toTxItem),
+    resolveTestTag,
+    new Set(['hidden-due']),
+    '2026-12-10',
+    cards
+  );
+
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].kind, 'tx');
+  assert.equal(grouped[1].kind, 'tx');
+});
+
+

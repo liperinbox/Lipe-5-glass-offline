@@ -7,6 +7,7 @@ interface FinanceFriendsCarouselProps {
   friends: UserFriend[];
   onSelectFriend: (friend: UserFriend) => void;
   onAddFriend: () => void;
+  hideHeader?: boolean;
 }
 
 /**
@@ -19,6 +20,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
   friends,
   onSelectFriend,
   onAddFriend,
+  hideHeader = false,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -112,28 +114,30 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
 
   return (
     <section aria-label="Friends borrow money" className="space-y-2">
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <Users className="w-4 h-4 text-[#31b5ff] shrink-0" />
-          <h2 className="text-base font-semibold tracking-[-0.02em] text-[#525866] truncate">
-            Friends
-          </h2>
-          {friends.length > 0 && (
-            <span className="text-xs font-medium text-[#808796] truncate">
-              · Tap to borrow money
-            </span>
-          )}
-        </div>
+      {!hideHeader && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="w-4 h-4 text-[#31b5ff] shrink-0" />
+            <h2 className="text-base font-semibold tracking-[-0.02em] text-[#525866] truncate">
+              Friends
+            </h2>
+            {friends.length > 0 && (
+              <span className="text-xs font-medium text-[#808796] truncate">
+                · Tap to borrow money
+              </span>
+            )}
+          </div>
 
-        <button
-          type="button"
-          onClick={onAddFriend}
-          className="inline-flex items-center gap-1 px-3.5 min-h-[40px] rounded-[14px] lg-btn-secondary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-          Add friend
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={onAddFriend}
+            className="inline-flex items-center gap-1 px-3.5 min-h-[40px] rounded-[14px] lg-btn-secondary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+            Add friend
+          </button>
+        </div>
+      )}
 
       {friends.length === 0 ? (
         <div className="rounded-2xl lg-card border-dashed py-5 px-4 text-center">

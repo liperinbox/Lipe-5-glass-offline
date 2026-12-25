@@ -44,6 +44,7 @@ import {
 } from '../utils/categoryEssentials';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { computeTotalBusinessProfit } from '../utils/businessProfit';
 import {
   DeficitBankCashflowView,
   DeficitBankGreenCard,
@@ -134,6 +135,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [homeDeckIndex, setHomeDeckIndex] = useState(0);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const totalBusinessProfit = useMemo(
+    () =>
+      computeTotalBusinessProfit({
+        businessLoans: ledgerState?.businessLoans,
+        sellBusinesses: ledgerState?.sellBusinesses,
+        cards: ledgerState?.cards ?? cards,
+        apps: ledgerState?.apps ?? apps,
+      }),
+    [ledgerState?.businessLoans, ledgerState?.sellBusinesses, ledgerState?.cards, ledgerState?.apps, cards, apps]
+  );
 
   const closeDebtModal = () => {
     setDebtModalOpen(false);
@@ -582,6 +594,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <DeficitBankCashflowView
                 transactions={deficitBankTransactions}
                 lowestPoint={futureLowestPoint}
+                businessProfit={totalBusinessProfit}
                 todayKey={todayKey}
                 initialType={deficitBankInitialType}
                 onAddTransaction={(payload) => onAddDeficitBankTransaction?.(payload)}
@@ -597,6 +610,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <DeficitBankGreenCard
                     transactions={deficitBankTransactions}
                     lowestPoint={futureLowestPoint}
+                    businessProfit={totalBusinessProfit}
                     interactive
                     onOpenCashflow={(actionType = 'inflow') => {
                       setDeficitBankInitialType(actionType);

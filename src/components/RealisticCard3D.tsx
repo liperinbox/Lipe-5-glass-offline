@@ -240,7 +240,7 @@ export const RealisticCard3D: React.FC<RealisticCard3DProps> = ({
       {/* Crisp Physical Card Face Layout */}
       <div
         className={`relative z-10 h-full flex flex-col justify-between ${
-          compact ? 'p-3.5' : 'p-5 sm:p-6'
+          compact ? 'p-3.5' : 'p-5 sm:p-6 md:p-5 lg:p-6'
         }`}
       >
         {/* Top Row: Bold Card Brand / Name + Tracked Tier Label */}
@@ -392,6 +392,8 @@ export const RealisticCard3D: React.FC<RealisticCard3DProps> = ({
 
 interface CardLimitSummaryWidgetProps {
   kind: 'credit' | 'debit';
+  /** Optional active card name displayed subtly in large-screen side-by-side view */
+  cardName?: string;
   /** Credit card metrics */
   usedAmount?: number;
   creditLimit?: number;
@@ -401,6 +403,8 @@ interface CardLimitSummaryWidgetProps {
   debitBalance?: number;
   debitSubtitle?: string;
   debitFutureBalance?: number;
+  /** Scale proportions to balance side-by-side with the card on tablet/desktop */
+  expandedLayout?: boolean;
   /** Optional click action (e.g. from Finance deck to open card window) */
   onClick?: () => void;
   className?: string;
@@ -408,6 +412,7 @@ interface CardLimitSummaryWidgetProps {
 
 export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
   kind,
+  cardName,
   usedAmount = 0,
   creditLimit = 0,
   availableCredit = 0,
@@ -415,6 +420,7 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
   debitBalance = 0,
   debitSubtitle,
   debitFutureBalance,
+  expandedLayout = false,
   onClick,
   className = '',
 }) => {
@@ -424,7 +430,7 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
   const isHighUsage = usedPct >= 90;
   const accentStroke = isHighUsage ? '#ff0000' : '#31b5ff';
 
-  // 270-degree open-bottom circular gauge math (matches screenshot ring geometry)
+  // 270-degree open-bottom circular gauge math (viewBox 88x88 scales smoothly at any size)
   const size = 88;
   const strokeWidth = 8.5;
   const radius = (size - strokeWidth) / 2;
@@ -434,27 +440,57 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
 
   const inner = (
     <div
-      className={`rounded-[26px] lg-card p-5 sm:p-6 flex items-center justify-between gap-4 transition-all ${
+      className={`rounded-[26px] lg-card flex items-center justify-between transition-all ${
+        expandedLayout
+          ? 'p-5 sm:p-6 md:p-6 lg:p-7 xl:p-8 gap-4 lg:gap-6 md:min-h-[208px] lg:min-h-[252px] xl:min-h-[276px]'
+          : 'p-5 sm:p-6 gap-4'
+      } ${
         onClick ? 'hover:shadow-[0_14px_34px_rgba(49,181,255,0.12)] cursor-pointer' : ''
       } ${className}`}
     >
       {kind === 'credit' ? (
         <>
-          <div className="min-w-0 flex-1 space-y-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#31b5ff]">
+          <div
+            className={`min-w-0 flex-1 ${
+              expandedLayout ? 'space-y-2.5 lg:space-y-3.5' : 'space-y-2.5'
+            }`}
+          >
+            <p className="text-[11px] lg:text-xs font-bold uppercase tracking-[0.14em] text-[#31b5ff] truncate">
               Credit Limit
+              {expandedLayout && cardName ? (
+                <span className="hidden md:inline font-semibold normal-case tracking-normal text-[#808796]">
+                  {' '}
+                  · {cardName}
+                </span>
+              ) : null}
             </p>
             <div className="flex items-baseline gap-1.5 flex-wrap">
-              <span className="font-mono tabular-nums text-2xl sm:text-[26px] font-bold tracking-tight text-[#525866]">
+              <span
+                className={`font-mono tabular-nums font-bold tracking-tight text-[#525866] leading-tight ${
+                  expandedLayout
+                    ? 'text-2xl sm:text-[26px] md:text-[22px] lg:text-[28px] xl:text-[32px]'
+                    : 'text-2xl sm:text-[26px]'
+                }`}
+              >
                 {formatPeso(usedAmount)}
               </span>
-              <span className="font-mono tabular-nums text-sm sm:text-base font-medium text-[#808796]">
+              <span
+                className={`font-mono tabular-nums font-medium text-[#808796] ${
+                  expandedLayout
+                    ? 'text-sm sm:text-base md:text-xs lg:text-base'
+                    : 'text-sm sm:text-base'
+                }`}
+              >
                 / {formatPeso(creditLimit)}
               </span>
             </div>
 
             {/* Clean sleek horizontal progress bar */}
-            <div className="w-full h-2 rounded-full bg-[#ECEFF4] overflow-hidden">
+            <div
+              className={`w-full rounded-full bg-[#ECEFF4] overflow-hidden ${
+                expandedLayout ? 'h-2 lg:h-2.5' : 'h-2'
+              }`}
+            >
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{
@@ -464,7 +500,11 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 flex-wrap text-xs sm:text-sm">
+            <div
+              className={`flex items-center justify-between gap-2 flex-wrap ${
+                expandedLayout ? 'text-xs sm:text-sm md:text-xs lg:text-sm' : 'text-xs sm:text-sm'
+              }`}
+            >
               <p className="text-[#808796]">
                 <span className="font-mono tabular-nums font-semibold text-[#525866]">
                   {formatPeso(availableCredit)}
@@ -472,7 +512,7 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
                 available
               </p>
               {nextDueDateKey && (
-                <span className="inline-flex items-center gap-1 text-xs text-[#808796] whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 text-xs lg:text-[13px] text-[#808796] whitespace-nowrap">
                   <CalendarClock className="w-3.5 h-3.5 text-[#31b5ff]" />
                   Due {formatShortDueDate(nextDueDateKey)}
                 </span>
@@ -481,12 +521,16 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
           </div>
 
           {/* 270° Radial Usage Gauge */}
-          <div className="relative w-[88px] h-[88px] shrink-0 flex items-center justify-center">
+          <div
+            className={`relative shrink-0 flex items-center justify-center ${
+              expandedLayout
+                ? 'w-[88px] h-[88px] md:w-[82px] md:h-[82px] lg:w-[104px] lg:h-[104px] xl:w-[116px] xl:h-[116px]'
+                : 'w-[88px] h-[88px]'
+            }`}
+          >
             <svg
-              width={size}
-              height={size}
               viewBox={`0 0 ${size} ${size}`}
-              className="transform rotate-[135deg]"
+              className="w-full h-full transform rotate-[135deg]"
               aria-hidden="true"
             >
               <circle
@@ -514,10 +558,20 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
               )}
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center pt-0.5">
-              <span className="font-mono tabular-nums text-lg font-bold leading-none text-[#525866]">
+              <span
+                className={`font-mono tabular-nums font-bold leading-none text-[#525866] ${
+                  expandedLayout
+                    ? 'text-lg md:text-base lg:text-xl xl:text-2xl'
+                    : 'text-lg'
+                }`}
+              >
                 {roundedPct}%
               </span>
-              <span className="text-[11px] font-medium text-[#808796] mt-0.5 leading-none">
+              <span
+                className={`font-medium text-[#808796] mt-0.5 leading-none ${
+                  expandedLayout ? 'text-[11px] lg:text-xs' : 'text-[11px]'
+                }`}
+              >
                 used
               </span>
             </div>
@@ -525,21 +579,37 @@ export const CardLimitSummaryWidget: React.FC<CardLimitSummaryWidgetProps> = ({
         </>
       ) : (
         <div className="min-w-0 flex-1 flex items-center justify-between gap-4">
-          <div className="min-w-0 space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#31b5ff]">
+          <div className="min-w-0 space-y-1.5 lg:space-y-2">
+            <p className="text-[11px] lg:text-xs font-bold uppercase tracking-[0.14em] text-[#31b5ff] truncate">
               Debit Balance
+              {expandedLayout && cardName ? (
+                <span className="hidden md:inline font-semibold normal-case tracking-normal text-[#808796]">
+                  {' '}
+                  · {cardName}
+                </span>
+              ) : null}
             </p>
-            <p className="font-mono tabular-nums text-2xl sm:text-[26px] font-bold tracking-tight text-[#525866]">
+            <p
+              className={`font-mono tabular-nums font-bold tracking-tight text-[#525866] leading-tight ${
+                expandedLayout
+                  ? 'text-2xl sm:text-[26px] md:text-[24px] lg:text-[30px] xl:text-[34px]'
+                  : 'text-2xl sm:text-[26px]'
+              }`}
+            >
               {formatPeso(debitBalance)}
             </p>
             {debitSubtitle && (
-              <p className="text-xs text-[#808796] truncate">{debitSubtitle}</p>
+              <p className="text-xs lg:text-sm text-[#808796] truncate">{debitSubtitle}</p>
             )}
           </div>
           {debitFutureBalance !== undefined && (
             <div className="text-right shrink-0">
-              <p className="text-[11px] font-medium text-[#808796]">Future</p>
-              <p className="font-mono tabular-nums text-base sm:text-lg font-bold text-[#31b5ff] mt-0.5">
+              <p className="text-[11px] lg:text-xs font-medium text-[#808796]">Future</p>
+              <p
+                className={`font-mono tabular-nums font-bold text-[#31b5ff] mt-0.5 ${
+                  expandedLayout ? 'text-base sm:text-lg lg:text-xl' : 'text-base sm:text-lg'
+                }`}
+              >
                 {formatPeso(debitFutureBalance)}
               </p>
             </div>
@@ -585,6 +655,8 @@ interface CardsDeck3DProps {
   hideSummary?: boolean;
   hideArrows?: boolean;
   tilt3D?: boolean;
+  /** On non-mobile screens (md+), place all cards on the left and the limit info sheet on the right */
+  sideBySideOnDesktop?: boolean;
 }
 
 export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
@@ -595,6 +667,7 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
   hideSummary = false,
   hideArrows = false,
   tilt3D = false,
+  sideBySideOnDesktop = false,
 }) => {
   if (entries.length === 0) return null;
 
@@ -613,6 +686,8 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
 
   const stackStep = tilt3D ? 11 : 12;
   const topStackPadding = maxBehind * stackStep;
+  const useSideBySide = sideBySideOnDesktop && !hideSummary;
+  const showArrows = total > 1 && !hideArrows;
 
   const handlePrev = () => {
     onChangeIndex((safeIndex - 1 + total) % total);
@@ -622,21 +697,29 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
     onChangeIndex((safeIndex + 1) % total);
   };
 
-  return (
-    <div className={tilt3D ? 'space-y-3.5' : 'space-y-4'}>
+  const deckAndDots = (
+    <div className={tilt3D ? 'space-y-3.5 min-w-0' : 'space-y-3.5 min-w-0'}>
       {/* 3D Stacked Card Deck Stage */}
       <div
         className={`relative mx-auto w-full ${
-          tilt3D ? 'max-w-[292px] sm:max-w-[336px]' : 'max-w-[400px]'
+          tilt3D
+            ? 'max-w-[292px] sm:max-w-[336px]'
+            : useSideBySide
+              ? showArrows
+                ? 'max-w-[400px] md:max-w-[460px] lg:max-w-[520px] md:px-11 lg:px-12'
+                : 'max-w-[400px] md:max-w-[420px] lg:max-w-[456px]'
+              : 'max-w-[400px]'
         }`}
       >
-        {total > 1 && !hideArrows && (
+        {showArrows && (
           <>
             <button
               type="button"
               onClick={handlePrev}
               aria-label="Previous card"
-              className="hidden sm:flex absolute -left-12 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full lg-btn-secondary items-center justify-center text-[#525866] hover:text-[#31b5ff] cursor-pointer"
+              className={`hidden sm:flex absolute top-1/2 -translate-y-1/2 z-30 w-9 h-9 lg:w-10 lg:h-10 rounded-full lg-btn-secondary items-center justify-center text-[#525866] hover:text-[#31b5ff] cursor-pointer ${
+                useSideBySide ? '-left-12 md:left-0' : '-left-12'
+              }`}
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -644,7 +727,9 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
               type="button"
               onClick={handleNext}
               aria-label="Next card"
-              className="hidden sm:flex absolute -right-12 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full lg-btn-secondary items-center justify-center text-[#525866] hover:text-[#31b5ff] cursor-pointer"
+              className={`hidden sm:flex absolute top-1/2 -translate-y-1/2 z-30 w-9 h-9 lg:w-10 lg:h-10 rounded-full lg-btn-secondary items-center justify-center text-[#525866] hover:text-[#31b5ff] cursor-pointer ${
+                useSideBySide ? '-right-12 md:right-0' : '-right-12'
+              }`}
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -761,12 +846,33 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
           })}
         </div>
       )}
+    </div>
+  );
 
-      {/* Clean Credit Limit / Balance Summary Widget Right Underneath (shown on Finance, omitted on Home reference) */}
+  return (
+    <div
+      className={
+        useSideBySide
+          ? 'space-y-4 md:space-y-0 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.02fr)] lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] md:items-center md:gap-6 lg:gap-8 xl:gap-10'
+          : tilt3D
+            ? 'space-y-3.5'
+            : 'space-y-4'
+      }
+    >
+      {deckAndDots}
+
+      {/* Credit Limit / Balance Summary Widget (below on mobile; right column on tablet & desktop) */}
       {!hideSummary && (
-        <div className="max-w-[440px] mx-auto w-full">
+        <div
+          className={
+            useSideBySide
+              ? 'max-w-[440px] mx-auto w-full md:max-w-none md:mx-0 min-w-0'
+              : 'max-w-[440px] mx-auto w-full'
+          }
+        >
           <CardLimitSummaryWidget
             kind={activeEntry.card.kind}
+            cardName={activeEntry.card.name}
             usedAmount={activeEntry.usedAmount}
             creditLimit={activeEntry.creditLimit}
             availableCredit={activeEntry.availableCredit}
@@ -774,6 +880,7 @@ export const CardsDeck3D: React.FC<CardsDeck3DProps> = ({
             debitBalance={activeEntry.debitBalance}
             debitSubtitle={activeEntry.debitSubtitle}
             debitFutureBalance={activeEntry.debitFutureBalance}
+            expandedLayout={useSideBySide}
             onClick={() => onOpenCard(activeEntry.card.id)}
           />
         </div>

@@ -2,14 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
-  ArrowDownLeft,
-  ArrowUpRight,
   Banknote,
   Check,
   CreditCard,
-  Edit2,
-  Eye,
-  EyeOff,
   Landmark,
   Plus,
   Tag,
@@ -32,18 +27,14 @@ import {
   formatOrdinalDay,
 } from '../utils/cardManagement';
 import { formatPeso, parseNumericInput } from '../utils/currency';
-import {
-  buildMainCashflowIndex,
-  findLinkedMainCashflowTransaction,
-  isFinanceEntryPaidInMainCashflow,
-} from '../utils/cardPaidStatus';
+import { FinanceLoanItem } from '../utils/financeLoans';
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
 import { AppAccountModal } from './AppAccountModal';
 import { CategoryModal } from './CategoryModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
-import { CreditCardsMiniCashflow } from './CreditCardsMiniCashflow';
+import { FinanceLoansSheet } from './FinanceLoansSheet';
 import {
   FloatingTagOverlay,
   TagIconVisual,
@@ -51,6 +42,7 @@ import {
 } from './FloatingTagPicker';
 import { FriendModal } from './FriendModal';
 import { CardLimitSummaryWidget, RealisticCard3D } from './RealisticCard3D';
+import { UpcomingRepaymentsSheet } from './UpcomingRepaymentsSheet';
 
 export interface FundedBankOption {
   bank: UserApp;
@@ -60,6 +52,7 @@ export interface FundedBankOption {
 interface FinanceCreditCardViewProps {
   card: UserCard;
   metrics: IsolatedCreditCardMetrics;
+  cardLoans: FinanceLoanItem[];
   todayKey: string;
   cashflowTransactions?: Transaction[];
   hiddenIds?: Set<string>;
@@ -95,10 +88,14 @@ interface FinanceCreditCardViewProps {
   onTogglePaymentCashflowSync: (paymentId: string) => void;
   onSyncChargeToCashflow: (chargeId: string) => void;
   onToggleFinanceTransactionHidden: (txId: string) => void;
-  onDeleteFinanceTransaction: (txId: string) => void;
+  onDeleteFinanceTransaction: (txId: string, deleteInstallmentGroup?: boolean) => void;
   onSaveApp: (app: UserApp) => void;
   onSaveCategory: (cat: UserCategory) => void;
   onSaveFriend: (friend: UserFriend) => void;
+  onEditLoan?: (loan: FinanceLoanItem) => void;
+  onDeleteLoan?: (loan: FinanceLoanItem) => void;
+  initialEditEntryId?: string | null;
+  onConsumeInitialEditEntry?: () => void;
 }
 
 type CardComposerMode = 'charge' | 'payment' | null;
@@ -118,9 +115,8 @@ function stripInstallmentNoteSuffix(text: string): string {
 export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   card,
   metrics,
+  cardLoans,
   todayKey,
-  cashflowTransactions = [],
-  hiddenIds,
   apps,
   categories,
   friends,
@@ -129,13 +125,14 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   defaultSavingsAppId,
   onSaveCreditCardCharge,
   onSaveCreditCardPayment,
-  onTogglePaymentCashflowSync,
-  onSyncChargeToCashflow,
-  onToggleFinanceTransactionHidden,
   onDeleteFinanceTransaction,
   onSaveApp,
   onSaveCategory,
   onSaveFriend,
+  onEditLoan,
+  onDeleteLoan,
+  initialEditEntryId = null,
+  onConsumeInitialEditEntry,
 }) => {
   const [composerMode, setComposerMode] = useState<CardComposerMode>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -216,10 +213,6 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   }, [composerMode, editingEntryId]);
 
   const bankById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
-  const mainCashflowIndex = useMemo(
-    () => buildMainCashflowIndex(cashflowTransactions),
-    [cashflowTransactions]
-  );
 
   // When editing an existing payment, keep its original bank selectable even if its current balance is 0
   const selectablePaymentBanks = useMemo<FundedBankOption[]>(() => {
@@ -376,6 +369,32 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!initialEditEntryId) return;
+    const targetEntry = metrics.entries.find((e) => e.id === initialEditEntryId);
+    if (targetEntry) {
+      handleStartEditEntry(targetEntry);
+    }
+    onConsumeInitialEditEntry?.();
+  }, [initialEditEntryId, metrics.entries, onConsumeInitialEditEntry]);
+
+  const handleEditLoanInsideCard = (loan: FinanceLoanItem) => {
+    if (loan.editRef?.kind === 'finance_card_entry' && loan.editRef.cardId === card.id) {
+      const targetEntryId = loan.editRef.entryId;
+      const targetEntry = metrics.entries.find((e) => e.id === targetEntryId);
+      if (targetEntry) {
+        handleStartEditEntry(targetEntry);
+        return;
+      }
+    }
+    onEditLoan?.(loan);
+  };
+
+  const editingEntryRecord = useMemo(
+    () => (editingEntryId ? metrics.entries.find((e) => e.id === editingEntryId) ?? null : null),
+    [editingEntryId, metrics.entries]
+  );
+
   const handleSubmitCharge = (e: React.FormEvent) => {
     e.preventDefault();
     const parsedAmount = parseNumericInput(chargeAmountStr);
@@ -522,13 +541,13 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 1. Prominent Clean 3D Physical Credit Card + Floating Credit Limit Gauge */}
-      <div className="space-y-4">
+      {/* 1. Prominent Clean 3D Physical Credit Card (left) + Credit Limit Gauge (right on md+) */}
+      <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.02fr)] lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] md:items-center md:gap-6 lg:gap-8 xl:gap-10">
         <motion.div
           initial={{ opacity: 0.9, y: 8, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-          className="max-w-[400px] mx-auto w-full"
+          className="max-w-[400px] md:max-w-[440px] lg:max-w-[460px] mx-auto w-full"
         >
           <RealisticCard3D
             presetId={card.presetId}
@@ -543,10 +562,12 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
 
         <CardLimitSummaryWidget
           kind="credit"
+          cardName={card.name}
           usedAmount={metrics.unpaidCharges}
           creditLimit={metrics.creditLimit}
           availableCredit={metrics.availableCredit}
           nextDueDateKey={metrics.nextDueDateKey}
+          expandedLayout
         />
       </div>
 
@@ -612,16 +633,6 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
           </div>
         </div>
       </section>
-
-      {/* 3B. Dedicated Mini Cashflow Inside This Credit Card Window */}
-      <CreditCardsMiniCashflow
-        mode="single"
-        creditCards={[card]}
-        financeTransactions={metrics.entries}
-        cashflowTransactions={cashflowTransactions}
-        hiddenIds={hiddenIds}
-        todayKey={todayKey}
-      />
 
       {/* Brief Isolated Save Confirmation */}
       <AnimatePresence>
@@ -1093,20 +1104,35 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
               </p>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={closeComposer}
-                className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2.5 min-h-[42px] rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-              >
-                {editingEntryId ? 'Update Transaction' : 'Save Transaction'}
-              </button>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {editingEntryRecord ? (
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteEntry(editingEntryRecord)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={closeComposer}
+                  className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 min-h-[42px] rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {editingEntryId ? 'Update Transaction' : 'Save Transaction'}
+                </button>
+              </div>
             </div>
           </motion.form>
         )}
@@ -1302,361 +1328,26 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 5. Dedicated Card Cashflow List Positioned Below the Credit Card Window */}
-      <div className="space-y-3 pt-1">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900">
-              Card Cashflow ({metrics.entries.length})
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              Charges mirror to Cashflow on due date · Payments isolated until logged
-            </p>
-          </div>
-        </div>
+      {/* 5. Specific Card Loans & All Upcoming Repayments (Simplified & Compact) */}
+      <div className="space-y-3.5">
+        <FinanceLoansSheet
+          variant="cards"
+          title="Card loans"
+          loans={cardLoans}
+          onEditLoan={handleEditLoanInsideCard}
+          onDeleteLoan={onDeleteLoan}
+        />
 
-        {metrics.entries.length === 0 ? (
-          <div className="rounded-3xl bg-white/80 backdrop-blur-md border border-slate-200/80 px-5 py-8 text-center">
-            <p className="text-sm font-semibold text-slate-700">
-              No Card Cashflow entries yet
-            </p>
-            <p className="mt-1 text-xs text-slate-500 max-w-xs mx-auto">
-              Tap <span className="font-semibold text-[#0284C7]">Add Transaction</span> to log a
-              purchase on its due date or <span className="font-semibold text-slate-800">Payment</span>{' '}
-              to pay down this card.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 rounded-3xl border border-slate-200/80 bg-white/90 backdrop-blur-md shadow-[0_6px_22px_rgba(15,23,42,0.04)] overflow-hidden">
-            {metrics.entries.map((entry) => {
-              const isPayment = entry.delta > 0;
-              const isHidden = entry.hidden === true;
-              const isSyncedToCashflow = Boolean(entry.linkedCashflowTxId);
-              const isPaidInMainCashflow = isFinanceEntryPaidInMainCashflow(
-                entry,
-                mainCashflowIndex,
-                todayKey,
-                hiddenIds
-              );
-              const status = metrics.entryStatusMap.get(entry.id);
-              const entryTag = !isPayment
-                ? resolveSelectedTag(entry.sourceKind, entry.sourceId, apps, categories, friends)
-                : null;
-              const sourceBank = entry.paymentSourceAppId
-                ? bankById.get(entry.paymentSourceAppId)
-                : undefined;
-              const linkedCashflowTx = findLinkedMainCashflowTransaction(entry, mainCashflowIndex);
-              const entryDueDate = !isPayment
-                ? linkedCashflowTx?.date ?? entry.dueDate ?? computeCreditCardChargeDueDate(card, entry.date)
-                : null;
-
-              const title = isPayment
-                ? entry.note || (sourceBank ? `Payment via ${sourceBank.name}` : 'Card Payment')
-                : entry.note || entryTag?.label || entry.category || 'Card Charge';
-
-              const statusLabel =
-                status === 'hidden'
-                  ? 'Hidden'
-                  : isPaidInMainCashflow && !isPayment
-                    ? 'Paid'
-                    : status === 'payment'
-                      ? 'Payment'
-                      : status === 'billed'
-                        ? 'Bills'
-                        : status === 'paid'
-                          ? 'Paid'
-                          : 'Unbilled';
-
-              const statusColorClass =
-                status === 'hidden'
-                  ? 'text-slate-400'
-                  : isPaidInMainCashflow
-                    ? 'text-emerald-700'
-                    : status === 'payment'
-                      ? 'text-[#0284C7]'
-                      : status === 'billed'
-                        ? 'text-[#ff0000]'
-                        : status === 'paid'
-                          ? 'text-emerald-600'
-                          : 'text-slate-500';
-
-              return (
-                <div
-                  key={entry.id}
-                  className={`px-4 py-3.5 space-y-2 transition-colors ${
-                    isHidden
-                      ? 'opacity-50 hover:bg-slate-50/70'
-                      : isPaidInMainCashflow
-                        ? 'bg-emerald-50/90 hover:bg-emerald-100/60'
-                        : 'hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {isPayment && sourceBank ? (
-                        <UserAppLogo app={sourceBank} sizeClass="w-9 h-9" textClass="text-xs" />
-                      ) : entryTag ? (
-                        <span className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-slate-200/90 flex items-center justify-center shrink-0">
-                          <TagIconVisual
-                            kind={entryTag.kind}
-                            app={entryTag.kind === 'app' ? entryTag.item : undefined}
-                            category={entryTag.kind === 'category' ? entryTag.item : undefined}
-                            friend={entryTag.kind === 'friend' ? entryTag.item : undefined}
-                            size="floating"
-                          />
-                        </span>
-                      ) : (
-                        <span
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                            isPaidInMainCashflow
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : isPayment
-                                ? 'bg-[#E0F4FF] text-[#0284C7]'
-                                : 'bg-red-50 text-[#ff0000]'
-                          }`}
-                        >
-                          {isPayment ? (
-                            <ArrowDownLeft className="w-4 h-4" />
-                          ) : (
-                            <ArrowUpRight className="w-4 h-4" />
-                          )}
-                        </span>
-                      )}
-
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p
-                            className={`text-xs sm:text-sm font-semibold text-slate-800 truncate ${
-                              isHidden ? 'line-through' : ''
-                            }`}
-                          >
-                            {title}
-                          </p>
-                          {isPaidInMainCashflow && (
-                            <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border bg-emerald-100 border-emerald-300/90 text-emerald-700 text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap"
-                              title="Already paid in main Cashflow"
-                            >
-                              <Check className="w-2.5 h-2.5 shrink-0" strokeWidth={3} />
-                              <span>Paid</span>
-                            </span>
-                          )}
-                          {!isPayment && entry.isCashLoan && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md border ${
-                                isHidden
-                                  ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                  : 'bg-[#fae6ff] border-[#d89ce8] text-[#7e22ce]'
-                              } text-[9.5px] font-bold leading-none shrink-0 select-none`}
-                              title="Cash Loan"
-                            >
-                              loan
-                            </span>
-                          )}
-                          {!isPayment && (entry.businessLoanId || entry.sellBusinessId) && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md border ${
-                                isHidden
-                                  ? 'bg-slate-200/80 border-slate-300 text-slate-500'
-                                  : 'bg-[#FFF3B0] border-[#EED268] text-[#6B4E00]'
-                              } text-[9.5px] font-bold leading-none shrink-0 select-none whitespace-nowrap`}
-                              title={entry.sellBusinessId ? 'Sell Business' : 'Loan Business'}
-                            >
-                              {entry.sellBusinessId ? 'Sell Business' : 'Loan Business'}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {formatShortDueDate(entry.date)}
-                          {entryDueDate ? (
-                            <>
-                              {' · '}
-                              <span className="text-slate-600 font-medium">
-                                Due {formatShortDueDate(entryDueDate)}
-                              </span>
-                            </>
-                          ) : null}
-                          {!isPayment &&
-                          entry.installmentTerms &&
-                          entry.installmentTerms > 1 &&
-                          entry.installmentIndex ? (
-                            <>
-                              {' · '}
-                              <span className="font-mono text-slate-600">
-                                {entry.installmentIndex}/{entry.installmentTerms}
-                              </span>
-                            </>
-                          ) : null}
-                          {!isPayment && entry.interestPct && entry.interestPct > 0 ? (
-                            <>
-                              {' · '}
-                              <span className="font-mono text-amber-700">
-                                +{entry.interestPct}%
-                              </span>
-                            </>
-                          ) : null}
-                          {!isPayment && entryTag && entry.note ? (
-                            <>
-                              {' · '}
-                              <span>{entryTag.label}</span>
-                            </>
-                          ) : null}
-                          {isPayment && sourceBank ? (
-                            <>
-                              {' · '}
-                              <span>Via {sourceBank.name}</span>
-                            </>
-                          ) : null}
-                          {' · '}
-                          <span className={`font-semibold ${statusColorClass}`}>{statusLabel}</span>
-                          {!isPayment && isSyncedToCashflow ? (
-                            <>
-                              {' · '}
-                              <span className="text-[#0284C7] font-medium">In Cashflow</span>
-                            </>
-                          ) : null}
-                          {!isPayment && entry.isCashLoan ? (
-                            <>
-                              {' · '}
-                              <span className="text-emerald-700 font-semibold">
-                                Cash Loan
-                                {entry.cashLoanDepositBankId && bankById.get(entry.cashLoanDepositBankId)
-                                  ? ` → ${bankById.get(entry.cashLoanDepositBankId)?.name}`
-                                  : ''}
-                              </span>
-                            </>
-                          ) : null}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span
-                        className={`mr-1 font-mono tabular-nums text-xs sm:text-sm font-bold ${
-                          isHidden
-                            ? 'text-slate-400 line-through'
-                            : isPaidInMainCashflow
-                              ? 'text-emerald-700'
-                              : isPayment
-                                ? 'text-[#0284C7]'
-                                : 'text-[#ff0000]'
-                        }`}
-                      >
-                        {isPayment ? '+' : '−'}
-                        {formatPeso(Math.abs(entry.delta))}
-                      </span>
-
-                      <button
-                        type="button"
-                        aria-label={`Edit ${title}`}
-                        title="Edit"
-                        onClick={() => handleStartEditEntry(entry)}
-                        className="w-8 h-8 rounded-lg text-slate-400 hover:text-[#0284C7] hover:bg-[#E0F4FF]/70 flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-label={isHidden ? `Unhide ${title}` : `Hide ${title}`}
-                        title={isHidden ? 'Unhide in Finance & Cashflow' : 'Hide in Finance & Cashflow'}
-                        onClick={() => {
-                          onToggleFinanceTransactionHidden(entry.id);
-                          setNotice(
-                            isHidden
-                              ? 'Restored entry in Finance & Cashflow.'
-                              : 'Hidden entry in Finance & Cashflow.'
-                          );
-                        }}
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                          isHidden
-                            ? 'text-[#0284C7] bg-[#E0F4FF]/60 hover:bg-[#E0F4FF]'
-                            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {isHidden ? (
-                          <Eye className="w-3.5 h-3.5" />
-                        ) : (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-label={`Delete ${title}`}
-                        title="Delete"
-                        onClick={() => setPendingDeleteEntry(entry)}
-                        className="w-8 h-8 rounded-lg text-slate-300 hover:text-[#ff0000] hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Per-row Cashflow Logging Action (Payments: toggle isolated vs logged; legacy unlinked charges: sync to due date) */}
-                  {(isPayment || !isSyncedToCashflow) && (
-                    <div className="pl-12 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-400 truncate">
-                        {isPayment
-                          ? isSyncedToCashflow
-                            ? 'Logged in main Cashflow · Controls stay mirrored'
-                            : 'Isolated in Finance · Not in main Cashflow yet'
-                          : 'Not in main Cashflow yet'}
-                      </span>
-
-                      {isPayment ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onTogglePaymentCashflowSync(entry.id);
-                            setNotice(
-                              isSyncedToCashflow
-                                ? 'Removed payment from Cashflow (kept isolated in Finance).'
-                                : 'Logged payment to main Cashflow.'
-                            );
-                          }}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[30px] rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            isSyncedToCashflow
-                              ? 'bg-[#E0F4FF]/80 border-[#31b5ff]/45 text-[#0284C7] hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600'
-                              : 'bg-white border-slate-200/90 text-slate-700 hover:border-[#31b5ff]/60 hover:text-[#0284C7] hover:bg-[#F0F9FF]'
-                          }`}
-                        >
-                          {isSyncedToCashflow ? (
-                            <>
-                              <Check className="w-3 h-3 shrink-0" />
-                              <span>In Cashflow</span>
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3 h-3 shrink-0" />
-                              <span>Log to Cashflow</span>
-                            </>
-                          )}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSyncChargeToCashflow(entry.id);
-                            setNotice(
-                              entryDueDate
-                                ? `Mirrored charge to Cashflow on ${formatShortDueDate(entryDueDate)}.`
-                                : 'Mirrored charge to Cashflow on due date.'
-                            );
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[30px] rounded-lg text-[11px] font-semibold border bg-white border-slate-200/90 text-slate-700 hover:border-[#31b5ff]/60 hover:text-[#0284C7] hover:bg-[#F0F9FF] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3 shrink-0" />
-                          <span>Log to Cashflow</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <UpcomingRepaymentsSheet
+          variant="cards"
+          loans={cardLoans}
+          todayKey={todayKey}
+          onEditLoan={handleEditLoanInsideCard}
+          onDeleteLoan={onDeleteLoan}
+          showAll
+          compact
+          hideCardSourceName
+        />
       </div>
 
       {/* Floating Glassmorphic Tag Selector Overlay */}
@@ -1767,6 +1458,7 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
         onConfirm={() => {
           if (pendingDeleteEntry) {
             onDeleteFinanceTransaction(pendingDeleteEntry.id);
+            closeComposer();
           }
           setPendingDeleteEntry(null);
         }}

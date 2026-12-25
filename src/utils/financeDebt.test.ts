@@ -43,33 +43,50 @@ describe('computeFinancePersonalDebt', () => {
     createdAt: 2,
   };
 
-  it('sums unpaid debt from credit cards, friends, and loan apps while excluding business and paid transactions', () => {
+  it('sums only unpaid personal loans (with interest) and friend borrowings while excluding regular card swipes, business debt, and paid outflows', () => {
     const financeTransactions: FinanceBankTransaction[] = [
-      // Unpaid personal credit card charge
+      // Unpaid personal Credit Card Cash Loan (₱3,000 principal + ₱200 interest = ₱3,200) — MUST COUNT
       {
-        id: 'fin-personal-unpaid',
+        id: 'fin-personal-loan-unpaid',
         bankAppId: creditCard.id,
         date: '2026-12-12',
         dueDate: '2027-01-20',
         type: 'outflow',
-        category: 'Shopping',
+        category: 'Cash Loan',
         amount: 3200,
         delta: -3200,
-        linkedCashflowTxId: 'cf-personal-unpaid',
+        principalAmount: 3000,
+        interestPct: 6.67,
+        isCashLoan: true,
+        linkedCashflowTxId: 'cf-personal-loan-unpaid',
         createdAt: 1,
       },
-      // Already paid personal credit card charge (past date in main Cashflow)
+      // Regular non-loan credit card shopping charge — MUST BE EXCLUDED
       {
-        id: 'fin-personal-paid',
+        id: 'fin-regular-swipe',
+        bankAppId: creditCard.id,
+        date: '2026-12-14',
+        dueDate: '2027-01-20',
+        type: 'outflow',
+        category: 'Shopping',
+        amount: 4500,
+        delta: -4500,
+        linkedCashflowTxId: 'cf-regular-swipe',
+        createdAt: 2,
+      },
+      // Already paid personal Cash Loan (past date in main Cashflow) — MUST BE EXCLUDED
+      {
+        id: 'fin-personal-loan-paid',
         bankAppId: creditCard.id,
         date: '2026-11-12',
         dueDate: '2026-12-18',
         type: 'outflow',
-        category: 'Groceries',
+        category: 'Cash Loan',
         amount: 1500,
         delta: -1500,
-        linkedCashflowTxId: 'cf-personal-paid',
-        createdAt: 2,
+        isCashLoan: true,
+        linkedCashflowTxId: 'cf-personal-loan-paid',
+        createdAt: 3,
       },
       // Business loan credit card charge — MUST BE EXCLUDED
       {
@@ -83,34 +100,48 @@ describe('computeFinancePersonalDebt', () => {
         delta: -10000,
         businessLoanId: 'biz-1',
         linkedCashflowTxId: 'cf-biz-card',
-        createdAt: 3,
+        createdAt: 4,
       },
     ];
 
     const transactions: Transaction[] = [
-      // Linked to personal unpaid card charge
+      // Linked to personal unpaid Cash Loan (with interest)
       {
-        id: 'cf-personal-unpaid',
+        id: 'cf-personal-loan-unpaid',
         date: '2027-01-20',
-        description: 'Shopping Due',
+        description: 'Cash Loan (Due +interest)',
         type: 'outflow',
         amount: 3200,
         status: 'pending',
+        isLoan: true,
         cardId: creditCard.id,
-        linkedFinanceTxId: 'fin-personal-unpaid',
+        linkedFinanceTxId: 'fin-personal-loan-unpaid',
         createdAt: 1,
       },
-      // Linked to personal paid card charge
+      // Linked to regular shopping swipe — MUST BE EXCLUDED
       {
-        id: 'cf-personal-paid',
+        id: 'cf-regular-swipe',
+        date: '2027-01-20',
+        description: 'Shopping Due',
+        type: 'outflow',
+        amount: 4500,
+        status: 'pending',
+        cardId: creditCard.id,
+        linkedFinanceTxId: 'fin-regular-swipe',
+        createdAt: 2,
+      },
+      // Linked to already paid personal Cash Loan
+      {
+        id: 'cf-personal-loan-paid',
         date: '2026-12-18',
-        description: 'Groceries Due',
+        description: 'Cash Loan Paid',
         type: 'outflow',
         amount: 1500,
         status: 'confirmed',
+        isLoan: true,
         cardId: creditCard.id,
-        linkedFinanceTxId: 'fin-personal-paid',
-        createdAt: 2,
+        linkedFinanceTxId: 'fin-personal-loan-paid',
+        createdAt: 3,
       },
       // Linked to business card charge — MUST BE EXCLUDED
       {
@@ -120,26 +151,29 @@ describe('computeFinancePersonalDebt', () => {
         type: 'outflow',
         amount: 10000,
         status: 'pending',
+        isLoan: true,
         cardId: creditCard.id,
         businessLoanId: 'biz-1',
         linkedFinanceTxId: 'fin-biz-card',
-        createdAt: 3,
+        createdAt: 4,
       },
-      // Friend personal loan — unpaid future due
+      // Friend personal borrowing — unpaid future due (with interest) — MUST COUNT
       {
         id: 'cf-friend-unpaid',
         date: '2027-01-05',
-        description: 'Borrowed from Alex (Due 1/1)',
+        description: 'Borrowed from Alex (Due 1/1 · +5%)',
         type: 'outflow',
-        amount: 2500,
+        amount: 2625,
         status: 'pending',
         isLoan: true,
         loanGroupId: 'lg-friend-1',
+        loanPrincipalAmount: 2500,
+        loanInterestPct: 5,
         sourceKind: 'friend',
         sourceId: 'friend-alex',
-        createdAt: 4,
+        createdAt: 5,
       },
-      // Friend personal loan — already paid past due (should NOT count)
+      // Friend personal borrowing — already paid past due (should NOT count)
       {
         id: 'cf-friend-paid',
         date: '2026-12-10',
@@ -151,7 +185,7 @@ describe('computeFinancePersonalDebt', () => {
         loanGroupId: 'lg-friend-old',
         sourceKind: 'friend',
         sourceId: 'friend-alex',
-        createdAt: 5,
+        createdAt: 6,
       },
       // Friend business loan — MUST BE EXCLUDED
       {
@@ -166,20 +200,33 @@ describe('computeFinancePersonalDebt', () => {
         sourceKind: 'friend',
         sourceId: 'friend-alex',
         businessLoanId: 'biz-2',
-        createdAt: 6,
+        createdAt: 7,
       },
-      // Loan App personal debt — unpaid future due
+      // Personal Loan App loan — unpaid future due (with interest) — MUST COUNT
       {
         id: 'cf-gloan-unpaid',
         date: '2027-01-25',
-        description: 'GLoan Installment',
+        description: 'GLoan Installment (+2%)',
         type: 'outflow',
         amount: 4300,
         status: 'pending',
         isLoan: true,
+        loanInterestPct: 2,
         sourceKind: 'app',
         sourceId: debtApp.id,
-        createdAt: 7,
+        createdAt: 8,
+      },
+      // Non-loan debt app outflow — MUST BE EXCLUDED
+      {
+        id: 'cf-gloan-nonloan',
+        date: '2027-01-25',
+        description: 'GLoan Fee',
+        type: 'outflow',
+        amount: 500,
+        status: 'pending',
+        sourceKind: 'app',
+        sourceId: debtApp.id,
+        createdAt: 9,
       },
       // Loan App business debt — MUST BE EXCLUDED
       {
@@ -192,9 +239,9 @@ describe('computeFinancePersonalDebt', () => {
         isLoan: true,
         paymentMethodAppId: debtApp.id,
         businessLoanId: 'biz-3',
-        createdAt: 8,
+        createdAt: 10,
       },
-      // Regular savings app expense (not a card, friend loan, or loan app) — MUST NOT COUNT
+      // Regular savings app expense — MUST NOT COUNT
       {
         id: 'cf-regular-bill',
         date: '2027-01-15',
@@ -204,7 +251,7 @@ describe('computeFinancePersonalDebt', () => {
         status: 'pending',
         sourceKind: 'app',
         sourceId: savingsApp.id,
-        createdAt: 9,
+        createdAt: 11,
       },
     ];
 
@@ -217,12 +264,13 @@ describe('computeFinancePersonalDebt', () => {
     });
 
     assert.equal(result.cardsDebt, 3200);
-    assert.equal(result.friendsDebt, 2500);
     assert.equal(result.loanAppsDebt, 4300);
-    assert.equal(result.totalDebt, 10000);
+    assert.equal(result.personalLoansDebt, 7500);
+    assert.equal(result.friendsDebt, 2625);
+    assert.equal(result.totalDebt, 10125);
   });
 
-  it('never double-counts a credit card charge tagged with a friend or debt app', () => {
+  it('never double-counts a personal Cash Loan tagged with a friend or debt app', () => {
     const financeTransactions: FinanceBankTransaction[] = [
       {
         id: 'fin-tagged-friend',
@@ -230,9 +278,10 @@ describe('computeFinancePersonalDebt', () => {
         date: '2026-12-15',
         dueDate: '2027-01-20',
         type: 'outflow',
-        category: 'Card Charge',
-        amount: 1800,
-        delta: -1800,
+        category: 'Cash Loan',
+        amount: 1850,
+        delta: -1850,
+        isCashLoan: true,
         sourceKind: 'friend',
         sourceId: 'friend-alex',
         linkedCashflowTxId: 'cf-tagged-friend',
@@ -244,9 +293,9 @@ describe('computeFinancePersonalDebt', () => {
       {
         id: 'cf-tagged-friend',
         date: '2027-01-20',
-        description: 'Card Charge for Alex',
+        description: 'Cash Loan for Alex',
         type: 'outflow',
-        amount: 1800,
+        amount: 1850,
         status: 'pending',
         isLoan: true,
         sourceKind: 'friend',
@@ -265,10 +314,11 @@ describe('computeFinancePersonalDebt', () => {
       todayKey: today,
     });
 
-    assert.equal(result.cardsDebt, 1800);
+    assert.equal(result.cardsDebt, 1850);
+    assert.equal(result.personalLoansDebt, 1850);
     assert.equal(result.friendsDebt, 0);
     assert.equal(result.loanAppsDebt, 0);
-    assert.equal(result.totalDebt, 1800);
+    assert.equal(result.totalDebt, 1850);
   });
 });
 

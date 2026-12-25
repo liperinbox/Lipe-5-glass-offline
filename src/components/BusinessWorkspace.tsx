@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -50,16 +50,16 @@ import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
-import { computeSellBusinessCombinedProfit } from '../utils/sellBusinessSync';
+import { computeTotalBusinessProfit } from '../utils/businessProfit';
+import { buildBusinessCreditLoans, FinanceLoanItem } from '../utils/financeLoans';
 import { AppAccountModal } from './AppAccountModal';
-import { BusinessTransactionsSheet } from './BusinessTransactionsSheet';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { FinanceLoansSheet } from './FinanceLoansSheet';
 import { FriendModal } from './FriendModal';
 import { SellBusinessSection } from './SellBusinessSection';
 
 const BUSINESS_MINIMIZED_STORAGE_KEY = 'pesoledger_business_minimized_v1';
 const LOAN_BUSINESS_MINIMIZE_KEY = 'loan_business';
-const BUSINESS_TRANSACTIONS_MINIMIZE_KEY = 'business_transactions';
 
 function loadMinimizedBusinessMap(): Record<string, boolean> {
   if (typeof window === 'undefined') return {};
@@ -90,6 +90,8 @@ interface BusinessWorkspaceProps {
   onSaveFriend: (friend: UserFriend) => void;
   onSaveApp: (app: UserApp) => void;
   onOpenCardsModal: (focusCardId?: string | null) => void;
+  initialEditLoanId?: string | null;
+  onConsumeInitialEditLoan?: () => void;
 }
 
 interface CreditSourceOption {
@@ -120,6 +122,8 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   onSaveFriend,
   onSaveApp,
   onOpenCardsModal,
+  initialEditLoanId = null,
+  onConsumeInitialEditLoan,
 }) => {
   const isEnabled = state.businessLoanEnabled !== false;
   const businessLoans = state.businessLoans ?? [];
@@ -354,13 +358,16 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   }, [creditCards, financeTransactions, todayKey, transactions, hiddenIds]);
 
   // Combined Total Business Profit (Loan Business + all Sell Businesses)
-  const totalBusinessProfit = useMemo(() => {
-    let sellProfit = 0;
-    for (const biz of sellBusinesses) {
-      sellProfit = roundPeso(sellProfit + computeSellBusinessCombinedProfit(biz));
-    }
-    return roundPeso(portfolioSummary.totalExpectedProfit + sellProfit);
-  }, [portfolioSummary.totalExpectedProfit, sellBusinesses]);
+  const totalBusinessProfit = useMemo(
+    () =>
+      computeTotalBusinessProfit({
+        businessLoans,
+        sellBusinesses,
+        cards,
+        apps,
+      }),
+    [businessLoans, sellBusinesses, cards, apps]
+  );
 
   // Business-only Total Debt (excludes all personal Finance transactions)
   const businessDebtSummary = useMemo(
@@ -420,6 +427,60 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     setTermsStr(loan.terms > 1 ? String(loan.terms) : '');
     setFormError(null);
     setComposerOpen(true);
+  };
+
+  useEffect(() => {
+    if (!initialEditLoanId) return;
+    const target = businessLoans.find((l) => l.id === initialEditLoanId);
+    if (target) {
+      handleEditLoan(target);
+    }
+    onConsumeInitialEditLoan?.();
+  }, [initialEditLoanId, businessLoans, onConsumeInitialEditLoan]);
+
+  const businessCreditLoans = useMemo(
+    () =>
+      buildBusinessCreditLoans({
+        businessLoans,
+        sellBusinesses,
+        cards,
+        apps,
+        friends,
+        transactions,
+        financeTransactions,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      businessLoans,
+      sellBusinesses,
+      cards,
+      apps,
+      friends,
+      transactions,
+      financeTransactions,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
+  const handleEditBusinessCreditLoan = (loan: FinanceLoanItem) => {
+    if (loan.editRef?.kind !== 'business_loan') return;
+    const targetId = loan.editRef.businessLoanId;
+    const target = businessLoans.find((l) => l.id === targetId);
+    if (!target) return;
+    if (!isEnabled) {
+      onToggleBusinessLoanEnabled(true);
+    }
+    if (minimizedMap[LOAN_BUSINESS_MINIMIZE_KEY]) {
+      toggleBusinessMinimized(LOAN_BUSINESS_MINIMIZE_KEY);
+    }
+    handleEditLoan(target);
+  };
+
+  const handleDeleteBusinessCreditLoan = (loan: FinanceLoanItem) => {
+    if (loan.editRef?.kind !== 'business_loan') return;
+    onDeleteBusinessLoan(loan.editRef.businessLoanId);
   };
 
   const handleSelectFriend = (friend: UserFriend) => {
@@ -1555,18 +1616,15 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         />
       ))}
 
-      {/* Light Butter-Yellow Business Transactions Sheet (Happening vs. Due Dates) */}
-      <BusinessTransactionsSheet
-        businessLoans={businessLoans}
-        sellBusinesses={sellBusinesses}
-        cards={cards}
-        apps={apps}
-        friends={friends}
-        transactions={transactions}
-        todayKey={todayKey}
-        hiddenIds={hiddenIds}
-        isMinimized={Boolean(minimizedMap[BUSINESS_TRANSACTIONS_MINIMIZE_KEY])}
-        onToggleMinimize={() => toggleBusinessMinimized(BUSINESS_TRANSACTIONS_MINIMIZE_KEY)}
+      {/* Credit Loans regarding the Business (Minimizable Sheet) */}
+      <FinanceLoansSheet
+        variant="cards"
+        title="Credit loans"
+        loans={businessCreditLoans}
+        emptyTitle="No business credit loans yet"
+        emptySubtitle="Credit card and loan app funding for your businesses will appear here."
+        onEditLoan={handleEditBusinessCreditLoan}
+        onDeleteLoan={handleDeleteBusinessCreditLoan}
       />
 
       {/* Add New Sell Business Modal */}
