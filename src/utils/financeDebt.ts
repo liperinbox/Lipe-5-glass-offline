@@ -144,6 +144,20 @@ export function computeFinancePersonalDebt(params: {
     }
   }
 
+  // Identify personal loan groups whose borrowing inflow has not occurred yet as of todayKey
+  const futurePersonalLoanGroupIds = new Set<string>();
+  for (const tx of nonBusinessCashflowTxs) {
+    if (
+      tx.loanGroupId &&
+      tx.type === 'inflow' &&
+      !tx.hidden &&
+      !hiddenIds?.has(tx.id) &&
+      tx.date > todayKey
+    ) {
+      futurePersonalLoanGroupIds.add(tx.loanGroupId);
+    }
+  }
+
   // 2. Non-linked Cashflow Personal Loans (with interest) & Money Borrowed from Friends
   for (const tx of nonBusinessCashflowTxs) {
     if (countedCashflowTxIds.has(tx.id)) continue;
@@ -151,6 +165,7 @@ export function computeFinancePersonalDebt(params: {
     if (tx.type !== 'outflow') continue;
     if (tx.isCreditDisplayOnly || tx.isCardCreditCharge) continue;
     if (tx.linkedFinanceTxId) continue;
+    if (tx.loanGroupId && futurePersonalLoanGroupIds.has(tx.loanGroupId)) continue;
 
     // Only personal loan / friend-borrowing repayment outflows count toward Total Debt
     if (!tx.isLoan && !tx.loanGroupId) continue;

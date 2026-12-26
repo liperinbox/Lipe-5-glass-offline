@@ -27,6 +27,7 @@ import {
   type RealTimeCreditAvailability,
 } from '../utils/cardManagement';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import { cloneDateToOffsetMonth, getTodayDateKey, isValidDateKey } from '../utils/date';
 import { formatPeso, parseNumericInput } from '../utils/currency';
 import { createTransactionId } from '../utils/parser';
@@ -312,9 +313,12 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
   }, [amountStr, dueDrafts]);
 
   const effectiveTodayKey = defaultTodayKey || getTodayDateKey();
-  const debtApps = useMemo(() => apps.filter((a) => a.kind === 'debt'), [apps]);
-  const savingsApps = useMemo(() => apps.filter((a) => a.kind === 'savings'), [apps]);
-  const creditCards = useMemo(() => cards.filter((c) => c.kind === 'credit'), [cards]);
+  const rawDebtApps = useMemo(() => apps.filter((a) => a.kind === 'debt'), [apps]);
+  const rawSavingsApps = useMemo(() => apps.filter((a) => a.kind === 'savings'), [apps]);
+  const rawCreditCards = useMemo(() => cards.filter((c) => c.kind === 'credit'), [cards]);
+  const debtApps = useSortedByRecentUse(rawDebtApps, 'app');
+  const savingsApps = useSortedByRecentUse(rawSavingsApps, 'app');
+  const creditCards = useSortedByRecentUse(rawCreditCards, 'card');
 
   const creditCardAvailabilityMap = useMemo(() => {
     const map = new Map<string, RealTimeCreditAvailability>();
@@ -850,7 +854,13 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({
                   id="loan-edit-payment-method"
                   value={paymentMethodValue}
                   onChange={(e) => {
-                    setPaymentMethodValue(e.target.value);
+                    const nextVal = e.target.value;
+                    setPaymentMethodValue(nextVal);
+                    if (nextVal.startsWith('card:')) {
+                      recordRecentUse('card', nextVal.slice(5));
+                    } else if (nextVal.startsWith('app:')) {
+                      recordRecentUse('app', nextVal.slice(4));
+                    }
                     setError(null);
                   }}
                   className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"

@@ -5,12 +5,12 @@ import {
   Check,
   Cloud,
   Copy,
-  CreditCard,
   Download,
   Edit2,
   FileCode2,
   FolderArchive,
   LogOut,
+  Minimize2,
   MoreVertical,
   Plus,
   RefreshCw,
@@ -93,7 +93,6 @@ interface MeWorkspaceProps {
 export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   state,
   isAdmin = true,
-  onOpenCardsModal,
   onOpenAutomationModal,
   onOpenCalendar,
   onUpdateProfile,
@@ -114,8 +113,37 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const openCards = () => {
-    onOpenCardsModal?.();
+  const [minimizedTagSheets, setMinimizedTagSheets] = useState<
+    Record<'apps' | 'categories' | 'friends', boolean>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('pesoledger_me_tags_minimized_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<'apps' | 'categories' | 'friends', boolean>>;
+        return {
+          apps: Boolean(parsed.apps),
+          categories: Boolean(parsed.categories),
+          friends: Boolean(parsed.friends),
+        };
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return { apps: false, categories: false, friends: false };
+  });
+  const toggleTagSheetMinimized = (section: 'apps' | 'categories' | 'friends') => {
+    setMinimizedTagSheets((prev) => {
+      const next = { ...prev, [section]: !prev[section] };
+      if (next[section] && deleteSection === section) {
+        setDeleteSection(null);
+      }
+      try {
+        window.localStorage.setItem('pesoledger_me_tags_minimized_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
   };
   const [appModalOpen, setAppModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<UserApp | null>(null);
@@ -387,27 +415,15 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
                 <CalendarDays className="w-4 h-4 shrink-0" />
               </button>
               {isAdmin && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Automation"
-                    title="Recurring Cashflow Automation"
-                    onClick={() => onOpenAutomationModal?.()}
-                    className="w-10 h-10 rounded-xl bg-[#E0F4FF]/85 hover:bg-[#C9ECFF] text-[#0369A1] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                  >
-                    <Repeat className="w-4 h-4 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Cards"
-                    title="Manage Credit & Debit Cards"
-                    onClick={openCards}
-                    className="h-10 px-3 rounded-xl bg-[#E0F4FF]/85 hover:bg-[#C9ECFF] text-[#0369A1] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <CreditCard className="w-4 h-4 shrink-0" />
-                    <span>Cards</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  aria-label="Automation"
+                  title="Recurring Cashflow Automation"
+                  onClick={() => onOpenAutomationModal?.()}
+                  className="w-10 h-10 rounded-xl bg-[#E0F4FF]/85 hover:bg-[#C9ECFF] text-[#0369A1] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                >
+                  <Repeat className="w-4 h-4 shrink-0" />
+                </button>
               )}
               <button
                 type="button"
@@ -721,26 +737,60 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
         </h2>
 
         {/* Apps Section */}
+        {minimizedTagSheets.apps ? (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={false}
+            aria-label="Expand apps sheet"
+            onClick={() => toggleTagSheetMinimized('apps')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleTagSheetMinimized('apps');
+              }
+            }}
+            className="rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-6 py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/60 transition-colors"
+          >
+            <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
+              apps
+            </h2>
+            <span className="text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap">
+              {savingsApps.length} savings · {debtApps.length} debt
+            </span>
+          </div>
+        ) : (
         <section className="rounded-[28px] lg-sheet lg-refract-edge p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
             apps
           </h2>
 
-          <button
-            type="button"
-            aria-label={deleteSection === 'apps' ? 'Exit delete apps mode' : 'Delete apps'}
-            aria-pressed={deleteSection === 'apps'}
-            title={deleteSection === 'apps' ? 'Done deleting apps' : 'Delete apps'}
-            onClick={() => toggleDeleteSection('apps')}
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              deleteSection === 'apps'
-                ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
-                : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
-            }`}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Minimize apps sheet"
+              title="Minimize apps sheet"
+              onClick={() => toggleTagSheetMinimized('apps')}
+              className="w-9 h-9 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={deleteSection === 'apps' ? 'Exit delete apps mode' : 'Delete apps'}
+              aria-pressed={deleteSection === 'apps'}
+              title={deleteSection === 'apps' ? 'Done deleting apps' : 'Delete apps'}
+              onClick={() => toggleDeleteSection('apps')}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                deleteSection === 'apps'
+                  ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
+                  : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-[1fr_auto_1fr] items-stretch gap-3 sm:gap-6">
@@ -901,33 +951,68 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
           </div>
         </div>
         </section>
+        )}
       </div>
 
       {/* Categories Section */}
+      {minimizedTagSheets.categories ? (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={false}
+          aria-label="Expand categories sheet"
+          onClick={() => toggleTagSheetMinimized('categories')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTagSheetMinimized('categories');
+            }
+          }}
+          className="rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-6 py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/60 transition-colors"
+        >
+          <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
+            categories
+          </h2>
+          <span className="text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap">
+            {savedCategories.length} {savedCategories.length === 1 ? 'category' : 'categories'}
+          </span>
+        </div>
+      ) : (
       <section className="rounded-[28px] lg-sheet lg-refract-edge p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
             categories
           </h2>
 
-          <button
-            type="button"
-            aria-label={
-              deleteSection === 'categories' ? 'Exit delete categories mode' : 'Delete categories'
-            }
-            aria-pressed={deleteSection === 'categories'}
-            title={
-              deleteSection === 'categories' ? 'Done deleting categories' : 'Delete categories'
-            }
-            onClick={() => toggleDeleteSection('categories')}
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              deleteSection === 'categories'
-                ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
-                : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
-            }`}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Minimize categories sheet"
+              title="Minimize categories sheet"
+              onClick={() => toggleTagSheetMinimized('categories')}
+              className="w-9 h-9 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={
+                deleteSection === 'categories' ? 'Exit delete categories mode' : 'Delete categories'
+              }
+              aria-pressed={deleteSection === 'categories'}
+              title={
+                deleteSection === 'categories' ? 'Done deleting categories' : 'Delete categories'
+              }
+              onClick={() => toggleDeleteSection('categories')}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                deleteSection === 'categories'
+                  ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
+                  : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div
@@ -1025,28 +1110,63 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
           </button>
         </div>
       </section>
+      )}
 
       {/* Friends Section */}
+      {minimizedTagSheets.friends ? (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={false}
+          aria-label="Expand friends sheet"
+          onClick={() => toggleTagSheetMinimized('friends')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTagSheetMinimized('friends');
+            }
+          }}
+          className="rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-6 py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/60 transition-colors"
+        >
+          <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
+            friends
+          </h2>
+          <span className="text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap">
+            {savedFriends.length} {savedFriends.length === 1 ? 'friend' : 'friends'}
+          </span>
+        </div>
+      ) : (
       <section className="rounded-[28px] lg-sheet lg-refract-edge p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-sm sm:text-base font-bold tracking-wide text-[#31b5ff] uppercase">
             friends
           </h2>
 
-          <button
-            type="button"
-            aria-label={deleteSection === 'friends' ? 'Exit delete friends mode' : 'Delete friends'}
-            aria-pressed={deleteSection === 'friends'}
-            title={deleteSection === 'friends' ? 'Done deleting friends' : 'Delete friends'}
-            onClick={() => toggleDeleteSection('friends')}
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              deleteSection === 'friends'
-                ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
-                : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
-            }`}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Minimize friends sheet"
+              title="Minimize friends sheet"
+              onClick={() => toggleTagSheetMinimized('friends')}
+              className="w-9 h-9 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={deleteSection === 'friends' ? 'Exit delete friends mode' : 'Delete friends'}
+              aria-pressed={deleteSection === 'friends'}
+              title={deleteSection === 'friends' ? 'Done deleting friends' : 'Delete friends'}
+              onClick={() => toggleDeleteSection('friends')}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                deleteSection === 'friends'
+                  ? 'bg-rose-100 border-[#ff0000] text-[#ff0000] ring-2 ring-[#ff0000]/20'
+                  : 'bg-rose-50/70 border-rose-200 text-[#ff0000] hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div
@@ -1120,6 +1240,7 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
           </button>
         </div>
       </section>
+      )}
 
       <AppAccountModal
         isOpen={appModalOpen}

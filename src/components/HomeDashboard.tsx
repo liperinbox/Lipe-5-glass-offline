@@ -86,6 +86,7 @@ interface HomeDashboardProps {
   onOpenNewTransaction: () => void;
   onOpenAddCard?: () => void;
   onOpenCard?: (cardId: string) => void;
+  todayKey?: string;
 }
 
 const SORT_LABELS: Record<PayableSortMode, string> = {
@@ -126,6 +127,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenNewTransaction,
   onOpenAddCard,
   onOpenCard,
+  todayKey: todayKeyProp,
 }) => {
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [debtModalView, setDebtModalView] = useState<DebtModalView>('payables');
@@ -169,7 +171,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const friendMap = useMemo(() => new Map(friends.map((f) => [f.id, f])), [friends]);
   const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
 
-  const todayKey = getTodayDateKey();
+  const todayKey = todayKeyProp || getTodayDateKey();
 
   const homeDeckEntries = useMemo<DeckCardEntry[]>(() => {
     if (cards.length === 0) return [];

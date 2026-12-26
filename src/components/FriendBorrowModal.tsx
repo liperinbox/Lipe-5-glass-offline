@@ -6,6 +6,7 @@ import { formatPeso, parseNumericInput } from '../utils/currency';
 import { cloneDateToOffsetMonth, getTodayDateKey, isValidDateKey } from '../utils/date';
 import { createTransactionId } from '../utils/parser';
 import { FundedBankOption } from './FinanceCreditCardView';
+import { recordRecentUse, sortByRecentUse, useRecentUsageVersion } from '../utils/recentUsage';
 
 interface FriendDueDateDraft {
   date: string;
@@ -36,6 +37,19 @@ export const FriendBorrowModal: React.FC<FriendBorrowModalProps> = ({
   onClose,
   onSaveLoan,
 }) => {
+  const recentUsageVersion = useRecentUsageVersion();
+  const sortedSavingsBanks = useMemo(() => {
+    void recentUsageVersion;
+    const bankById = new Map(savingsBanks.map((entry) => [entry.bank.id, entry]));
+    const orderedBanks = sortByRecentUse(
+      savingsBanks.map((entry) => entry.bank),
+      'app'
+    );
+    return orderedBanks
+      .map((bank) => bankById.get(bank.id))
+      .filter((entry): entry is FundedBankOption => Boolean(entry));
+  }, [savingsBanks, recentUsageVersion]);
+
   const [amountStr, setAmountStr] = useState('');
   const [dateHappened, setDateHappened] = useState(todayKey);
   const [dueDates, setDueDates] = useState<FriendDueDateDraft[]>([
@@ -464,17 +478,18 @@ export const FriendBorrowModal: React.FC<FriendBorrowModalProps> = ({
                   {formatPeso(savingsBanks[0].currentBalance)}
                 </span>
               </div>
-            ) : savingsBanks.length > 1 ? (
+            ) : sortedSavingsBanks.length > 1 ? (
               <select
                 id="friend-borrow-bank"
                 value={depositBankId}
                 onChange={(e) => {
                   setDepositBankId(e.target.value);
+                  recordRecentUse('app', e.target.value);
                   setError(null);
                 }}
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-slate-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
               >
-                {savingsBanks.map(({ bank, currentBalance }) => (
+                {sortedSavingsBanks.map(({ bank, currentBalance }) => (
                   <option key={bank.id} value={bank.id}>
                     {bank.name} · {formatPeso(currentBalance)}
                   </option>

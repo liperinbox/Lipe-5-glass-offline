@@ -502,6 +502,9 @@ service cloud.firestore {
           'billingCycleEndDay',
           'statementDay',
           'dueDay',
+          'gracePeriodDays',
+          'defaultMonthlyInterestPct',
+          'creditUsageMode',
           'linkedAppId',
           'cashflowSyncEnabled',
           'createdAt',
@@ -538,6 +541,9 @@ service cloud.firestore {
         && (!('billingCycleEndDay' in data) || (data.billingCycleEndDay is number && data.billingCycleEndDay >= 1 && data.billingCycleEndDay <= 31))
         && (!('statementDay' in data) || (data.statementDay is number && data.statementDay >= 1 && data.statementDay <= 31))
         && (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31))
+        && (!('gracePeriodDays' in data) || (data.gracePeriodDays is number && data.gracePeriodDays >= 1 && data.gracePeriodDays <= 90))
+        && (!('defaultMonthlyInterestPct' in data) || (data.defaultMonthlyInterestPct is number && data.defaultMonthlyInterestPct >= 0 && data.defaultMonthlyInterestPct <= 1000))
+        && (!('creditUsageMode' in data) || data.creditUsageMode in ['credit', 'cash_loan', 'both'])
         && (!('linkedAppId' in data) || isValidId(data.linkedAppId))
         && (!('cashflowSyncEnabled' in data) || data.cashflowSyncEnabled is bool)
         && data.createdAt is number
@@ -1328,6 +1334,9 @@ service cloud.firestore {
             'billingCycleEndDay',
             'statementDay',
             'dueDay',
+            'gracePeriodDays',
+            'defaultMonthlyInterestPct',
+            'creditUsageMode',
             'linkedAppId',
             'cashflowSyncEnabled',
             'updatedAt'

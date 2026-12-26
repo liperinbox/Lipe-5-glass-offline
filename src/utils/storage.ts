@@ -595,6 +595,27 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         preset.kind === 'credit' ? clampDay(rec.billingCycleEndDay) : undefined;
       const statementDay = preset.kind === 'credit' ? clampDay(rec.statementDay) : undefined;
       const dueDay = preset.kind === 'credit' ? clampDay(rec.dueDay) : undefined;
+      const graceNum = Math.round(Number(rec.gracePeriodDays));
+      const gracePeriodDays =
+        preset.kind === 'credit' && Number.isInteger(graceNum) && graceNum >= 1 && graceNum <= 90
+          ? graceNum
+          : undefined;
+      const defaultInterestNum = Number(rec.defaultMonthlyInterestPct);
+      const defaultMonthlyInterestPct =
+        preset.kind === 'credit' &&
+        rec.defaultMonthlyInterestPct !== undefined &&
+        Number.isFinite(defaultInterestNum) &&
+        defaultInterestNum >= 0 &&
+        defaultInterestNum <= 1000
+          ? Math.round(defaultInterestNum * 10000) / 10000
+          : undefined;
+      const creditUsageMode =
+        preset.kind === 'credit' &&
+        (rec.creditUsageMode === 'credit' ||
+          rec.creditUsageMode === 'cash_loan' ||
+          rec.creditUsageMode === 'both')
+          ? rec.creditUsageMode
+          : undefined;
       const linkedAppId =
         preset.kind === 'debit' &&
         typeof rec.linkedAppId === 'string' &&
@@ -613,6 +634,9 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         ...(billingCycleEndDay !== undefined ? { billingCycleEndDay } : {}),
         ...(statementDay !== undefined ? { statementDay } : {}),
         ...(dueDay !== undefined ? { dueDay } : {}),
+        ...(gracePeriodDays !== undefined ? { gracePeriodDays } : {}),
+        ...(defaultMonthlyInterestPct !== undefined ? { defaultMonthlyInterestPct } : {}),
+        ...(creditUsageMode !== undefined ? { creditUsageMode } : {}),
         ...(linkedAppId ? { linkedAppId } : {}),
         ...(rec.cashflowSyncEnabled === false ? { cashflowSyncEnabled: false } : {}),
         createdAt:

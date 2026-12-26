@@ -6,7 +6,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
-  Maximize2,
   Minimize2,
   ReceiptText,
   ShoppingBag,
@@ -283,13 +282,6 @@ export const BusinessTransactionsSheet: React.FC<BusinessTransactionsSheetProps>
             </p>
           </div>
         </div>
-
-        <span
-          title="Expand Business Transactions"
-          className="w-9 h-9 rounded-xl bg-white/80 border border-[#F2DC86] text-[#85671B] group-hover:text-[#18181B] flex items-center justify-center shrink-0 transition-colors"
-        >
-          <Maximize2 className="w-4 h-4" />
-        </span>
       </div>
     );
   }

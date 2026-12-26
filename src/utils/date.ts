@@ -160,3 +160,28 @@ export function subtractDaysFromDateKey(ymd: string, days: number): string {
   return `${String(ny).padStart(4, '0')}-${nm}-${nd}`;
 }
 
+/**
+ * Adds `days` calendar days to a YYYY-MM-DD date string using UTC arithmetic
+ * so month boundaries, leap years, and year rollovers are exact.
+ */
+export function addDaysToDateKey(ymd: string, days: number): string {
+  if (!isValidDateKey(ymd)) return ymd;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.round(days)));
+  const ny = dt.getUTCFullYear();
+  const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${String(ny).padStart(4, '0')}-${nm}-${nd}`;
+}
+
+/**
+ * Returns the exact signed number of calendar days from `fromYmd` to `toYmd` (UTC).
+ */
+export function diffDaysBetweenDateKeys(fromYmd: string, toYmd: string): number {
+  if (!isValidDateKey(fromYmd) || !isValidDateKey(toYmd)) return 0;
+  const [fy, fm, fd] = fromYmd.split('-').map(Number);
+  const [ty, tm, td] = toYmd.split('-').map(Number);
+  const fromMs = Date.UTC(fy, fm - 1, fd);
+  const toMs = Date.UTC(ty, tm - 1, td);
+  return Math.round((toMs - fromMs) / 86_400_000);
+}

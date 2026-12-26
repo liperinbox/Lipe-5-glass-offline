@@ -5,14 +5,15 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   Briefcase,
   Calendar,
   Check,
   ChevronDown,
   CreditCard,
   Edit2,
+  Layers,
   LightbulbOff,
-  Maximize2,
   Minimize2,
   Percent,
   Plus,
@@ -34,11 +35,20 @@ import {
 } from '../types/ledger';
 import {
   MiniCardArtwork,
-  computeIsolatedCreditCardMetrics,
+  computeAvailableCreditByUsageMode,
   computeRealTimeCreditCardAvailable,
   computeRealTimeDebtAppAvailable,
-  formatOrdinalDay,
 } from '../utils/cardManagement';
+import {
+  evaluateCreditCardForTransaction,
+  evaluateDebtAppForTransaction,
+  formatCardInterestLabel,
+  rankBusinessFundingSources,
+} from '../utils/businessCardRanking';
+import {
+  recordRecentUse,
+  useSortedByRecentUse,
+} from '../utils/recentUsage';
 import {
   computeBusinessLoanSchedule,
   resolveFundingSource,
@@ -101,7 +111,13 @@ interface CreditSourceOption {
   creditLimit: number;
   availableCredit: number;
   unpaidCharges: number;
-  dueLabel: string;
+  dueDate: string;
+  statementDate: string | null;
+  daysUntilDue: number;
+  daysUntilStatement: number;
+  interestPct: number;
+  canCover: boolean;
+  isBest: boolean;
   card?: UserCard;
   app?: UserApp;
 }
@@ -151,6 +167,12 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   const [termsStr, setTermsStr] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!editingLoanId) {
+      setHappeningDate(todayKey);
+    }
+  }, [todayKey, editingLoanId]);
+
   // Expanded schedule accordion per loan
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
   // Inline quick modals
@@ -181,6 +203,21 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   const [newSellName, setNewSellName] = useState('');
   const [newSellError, setNewSellError] = useState<string | null>(null);
 
+  // Available Credit Breakdown modal state (Total / Credit / Cash / Both)
+  const [creditBreakdownOpen, setCreditBreakdownOpen] = useState(false);
+  const [creditBreakdownFilter, setCreditBreakdownFilter] = useState<
+    'all' | 'credit' | 'cash_loan' | 'both'
+  >('all');
+
+  useEffect(() => {
+    if (!creditBreakdownOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCreditBreakdownOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [creditBreakdownOpen]);
+
   const handleCreateSellBusiness = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newSellName.trim();
@@ -202,8 +239,13 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     setAddSellModalOpen(false);
   };
 
+  const parsedAmount = useMemo(() => {
+    const val = parseNumericInput(amountStr);
+    return Number.isFinite(val) && val > 0 ? roundPeso(val) : 0;
+  }, [amountStr]);
+
   // Compute live available credit across both Credit Cards and Loan/Debt Apps
-  // When editing an existing loan, exclude that loan's own synced entries so available credit reflects true headroom
+  // Ordered best-card-first based on statement date, farthest due date, and lowest interest
   const creditSourceOptions = useMemo<CreditSourceOption[]>(() => {
     const filteredTxs = editingLoanId
       ? transactions.filter((t) => t.businessLoanId !== editingLoanId)
@@ -211,8 +253,9 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     const filteredFinTxs = editingLoanId
       ? financeTransactions.filter((ft) => ft.businessLoanId !== editingLoanId)
       : financeTransactions;
+    const txDate = isValidDateKey(happeningDate) ? happeningDate : todayKey;
 
-    const options: CreditSourceOption[] = [];
+    const options: Array<Omit<CreditSourceOption, 'isBest'>> = [];
 
     for (const card of creditCards) {
       const rt = computeRealTimeCreditCardAvailable(
@@ -222,6 +265,13 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         todayKey,
         hiddenIds
       );
+      const evalInfo = evaluateCreditCardForTransaction(
+        card,
+        txDate,
+        rt.availableCredit,
+        rt.creditLimit,
+        parsedAmount
+      );
       options.push({
         kind: 'card',
         id: card.id,
@@ -229,13 +279,20 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         creditLimit: rt.creditLimit,
         availableCredit: rt.availableCredit,
         unpaidCharges: rt.unpaidCharges,
-        dueLabel: card.dueDay ? `Due ${formatOrdinalDay(card.dueDay)}` : 'Due 20th',
+        ...evalInfo,
         card,
       });
     }
 
     for (const app of debtApps) {
       const rt = computeRealTimeDebtAppAvailable(app, filteredTxs, todayKey, hiddenIds);
+      const evalInfo = evaluateDebtAppForTransaction(
+        app,
+        txDate,
+        rt.availableCredit,
+        rt.creditLimit,
+        parsedAmount
+      );
       options.push({
         kind: 'app',
         id: app.id,
@@ -243,18 +300,25 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         creditLimit: rt.creditLimit,
         availableCredit: rt.availableCredit,
         unpaidCharges: rt.unpaidCharges,
-        dueLabel: app.dueDay ? `Due ${formatOrdinalDay(app.dueDay)}` : 'Monthly',
+        ...evalInfo,
         app,
       });
     }
 
-    return options;
-  }, [creditCards, debtApps, transactions, financeTransactions, todayKey, hiddenIds, editingLoanId]);
+    return rankBusinessFundingSources(options);
+  }, [
+    creditCards,
+    debtApps,
+    transactions,
+    financeTransactions,
+    todayKey,
+    happeningDate,
+    parsedAmount,
+    hiddenIds,
+    editingLoanId,
+  ]);
 
-  const parsedAmount = useMemo(() => {
-    const val = parseNumericInput(amountStr);
-    return Number.isFinite(val) && val > 0 ? roundPeso(val) : 0;
-  }, [amountStr]);
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
 
   const parsedCardInterest = useMemo(() => {
     if (!cardInterestStr.trim()) return 0;
@@ -341,21 +405,19 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     };
   }, [businessLoans, cards, apps, todayKey]);
 
-  // Available Credit — exact same calculation as the Finance page
-  const totalAvailableCredit = useMemo(() => {
-    let total = 0;
-    for (const card of creditCards) {
-      const metrics = computeIsolatedCreditCardMetrics(
-        card,
+  // Available Credit — exact same calculation as the Finance page, split by card usage mode (Credit / Cash / Both)
+  const availableCreditBreakdown = useMemo(
+    () =>
+      computeAvailableCreditByUsageMode(
+        creditCards,
         financeTransactions,
         todayKey,
         transactions,
         hiddenIds
-      );
-      total += metrics.availableCredit;
-    }
-    return roundPeso(total);
-  }, [creditCards, financeTransactions, todayKey, transactions, hiddenIds]);
+      ),
+    [creditCards, financeTransactions, todayKey, transactions, hiddenIds]
+  );
+  const totalAvailableCredit = availableCreditBreakdown.totalAvailableCredit;
 
   // Combined Total Business Profit (Loan Business + all Sell Businesses)
   const totalBusinessProfit = useMemo(
@@ -484,6 +546,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
   };
 
   const handleSelectFriend = (friend: UserFriend) => {
+    recordRecentUse('friend', friend.id);
     const prevFriend = friends.find((f) => f.id === borrowerFriendId);
     setBorrowerFriendId(friend.id);
     if (!loanName.trim() || (prevFriend && loanName.trim() === prevFriend.name)) {
@@ -575,16 +638,27 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         </div>
 
         <div className="grid grid-cols-3 gap-2.5 sm:gap-4 items-stretch">
-          {/* Left Tile (Blue): Available Credit (Same as Finance Page) */}
-          <div className="home-sky-widget h-full rounded-[20px] px-3 sm:px-5 py-3 sm:py-4 min-h-[88px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left">
-            <span className="text-[11px] sm:text-xs font-medium text-white/90 truncate">
-              Available Credit
-            </span>
+          {/* Left Tile (Blue): Available Credit (Clickable — opens Credit / Cash / Both breakdown) */}
+          <button
+            type="button"
+            onClick={() => {
+              setCreditBreakdownFilter('all');
+              setCreditBreakdownOpen(true);
+            }}
+            aria-label="View Available Credit breakdown by Credit, Cash, and Both"
+            className="home-sky-widget h-full rounded-[20px] px-3 sm:px-5 py-3 sm:py-4 min-h-[88px] sm:min-h-[108px] flex flex-col justify-between gap-2 text-white text-left cursor-pointer hover:brightness-[1.04] active:scale-[0.99] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] focus-visible:ring-offset-2 group"
+          >
+            <div className="flex items-center justify-between gap-1.5 min-w-0 w-full">
+              <span className="text-[11px] sm:text-xs font-medium text-white/90 truncate">
+                Available Credit
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-white/80 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+            </div>
 
-            <p className="tabular-nums text-[15px] sm:text-[22px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+            <p className="tabular-nums text-[15px] sm:text-[22px] font-semibold tracking-[-0.02em] text-white leading-tight truncate w-full">
               {formatPeso(totalAvailableCredit)}
             </p>
-          </div>
+          </button>
 
           {/* Center Tile (Light Green): Total Business Profit */}
           <div
@@ -684,13 +758,6 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                 +{formatPeso(portfolioSummary.totalExpectedProfit)}
               </p>
             </div>
-
-            <span
-              title="Expand Loan Business sheet"
-              className="w-9 h-9 rounded-xl bg-white/75 border border-slate-200/80 text-slate-500 group-hover:text-slate-900 flex items-center justify-center shrink-0 transition-colors"
-            >
-              <Maximize2 className="w-4 h-4" />
-            </span>
           </div>
         </div>
       ) : (
@@ -932,7 +999,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                     </div>
                   ) : (
                     <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                      {friends.map((friend) => {
+                      {sortedFriends.map((friend) => {
                         const active = borrowerFriendId === friend.id;
                         return (
                           <button
@@ -1086,7 +1153,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {creditSourceOptions.map((opt) => {
                               const isSelected =
                                 fundingSourceKind === opt.kind && fundingSourceId === opt.id;
@@ -1099,70 +1166,85 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                                   key={`${opt.kind}:${opt.id}`}
                                   type="button"
                                   onClick={() => {
+                                    recordRecentUse(opt.kind, opt.id);
                                     setFundingSourceKind(opt.kind);
                                     setFundingSourceId(opt.id);
+                                    if (!editingLoanId && opt.kind === 'card' && opt.card) {
+                                      setCardInterestStr(
+                                        opt.card.defaultMonthlyInterestPct &&
+                                          opt.card.defaultMonthlyInterestPct > 0
+                                          ? String(opt.card.defaultMonthlyInterestPct)
+                                          : ''
+                                      );
+                                    }
                                     setFormError(null);
                                   }}
-                                  className={`w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
+                                  className={`w-full text-left rounded-xl border p-2.5 transition-all cursor-pointer ${
                                     isSelected
                                       ? 'bg-[#F0F9FF] border-[#31b5ff] ring-2 ring-[#31b5ff]/25'
                                       : 'bg-white border-slate-200 hover:border-slate-300'
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0">
                                       {opt.card ? (
                                         <MiniCardArtwork
                                           presetId={opt.card.presetId}
-                                          className="w-9 h-6"
+                                          className="w-8 h-5 shrink-0"
                                         />
                                       ) : opt.app ? (
-                                        <UserAppLogo app={opt.app} sizeClass="w-8 h-8" textClass="text-[10px] font-bold" />
+                                        <UserAppLogo app={opt.app} sizeClass="w-7 h-7" textClass="text-[10px] font-bold" />
                                       ) : null}
-                                      <div className="min-w-0">
-                                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                                          {opt.name}
-                                        </p>
-                                        <p className="text-[11px] text-slate-500">
-                                          {opt.kind === 'card' ? 'Credit Card' : 'Loan / Debt App'} ·{' '}
-                                          {opt.dueLabel}
-                                        </p>
-                                      </div>
+                                      <p className="text-xs font-bold text-slate-900 truncate">
+                                        {opt.name}
+                                      </p>
+                                      {opt.isBest && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                                          Best
+                                        </span>
+                                      )}
                                     </div>
                                     {isSelected && (
-                                      <span className="w-6 h-6 rounded-full bg-[#31b5ff] text-white flex items-center justify-center shrink-0">
-                                        <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
+                                      <span className="w-5 h-5 rounded-full bg-[#31b5ff] text-white flex items-center justify-center shrink-0">
+                                        <Check className="w-3 h-3" strokeWidth={2.8} />
                                       </span>
                                     )}
                                   </div>
 
-                                  <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
-                                    <div>
-                                      <span className="text-slate-400">Available: </span>
-                                      <span className="font-mono tabular-nums font-bold text-slate-800">
-                                        {formatPeso(opt.availableCredit)}
-                                      </span>
-                                      {opt.creditLimit > 0 && (
-                                        <span className="font-mono tabular-nums text-slate-400">
-                                          {' '}
-                                          / {formatPeso(opt.creditLimit)}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div
-                                      className={`font-mono tabular-nums font-semibold ${
-                                        exceedsLimit ? 'text-amber-600' : 'text-[#0284C7]'
+                                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] tabular-nums">
+                                    <span
+                                      className={`font-semibold ${
+                                        opt.interestPct > 0 ? 'text-amber-700' : 'text-emerald-700'
                                       }`}
                                     >
-                                      {exceedsLimit ? (
-                                        <span className="inline-flex items-center gap-1">
-                                          <AlertTriangle className="w-3 h-3" />
-                                          Over limit
-                                        </span>
-                                      ) : (
-                                        <>After {formatPeso(Math.max(0, afterAvailable))}</>
-                                      )}
-                                    </div>
+                                      {formatCardInterestLabel(opt.interestPct)}
+                                    </span>
+                                    <span className="text-slate-600 font-medium truncate">
+                                      Due {formatShortDueDate(opt.dueDate)}
+                                      {opt.daysUntilDue > 0 ? ` (${opt.daysUntilDue}d)` : ''}
+                                    </span>
+                                  </div>
+
+                                  <div className="mt-1 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                                    <span className="font-bold text-slate-800">
+                                      {formatPeso(opt.availableCredit)}
+                                    </span>
+                                    {parsedAmount > 0 && (
+                                      <span
+                                        className={`font-semibold ${
+                                          exceedsLimit ? 'text-amber-600' : 'text-[#0284C7]'
+                                        }`}
+                                      >
+                                        {exceedsLimit ? (
+                                          <span className="inline-flex items-center gap-0.5 font-sans text-[10px]">
+                                            <AlertTriangle className="w-3 h-3" />
+                                            Over
+                                          </span>
+                                        ) : (
+                                          <>→ {formatPeso(Math.max(0, afterAvailable))}</>
+                                        )}
+                                      </span>
+                                    )}
                                   </div>
                                 </button>
                               );
@@ -1627,6 +1709,302 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         onDeleteLoan={handleDeleteBusinessCreditLoan}
       />
 
+      {/* Available Credit Breakdown Modal (Yellow Sheet Window: Total / Credit / Cash / Both) */}
+      <AnimatePresence>
+        {creditBreakdownOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setCreditBreakdownOpen(false)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.16 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Available Credit Breakdown"
+              className="relative z-10 w-full sm:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-gradient-to-br from-[#FFF9DB] via-[#FEF3BE] to-[#FCEBA4] border border-[#F2DC86] shadow-[0_24px_56px_-12px_rgba(161,122,12,0.32)] overflow-hidden"
+            >
+              <div className="sm:hidden w-10 h-1.5 bg-[#D9BD5B]/70 rounded-full mx-auto mt-3 shrink-0" />
+
+              {/* Header */}
+              <div className="px-5 py-4 border-b border-[#F2DC86]/80 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/80 border border-[#F2DC86] text-[#0284C7] flex items-center justify-center shrink-0 shadow-xs">
+                    <CreditCard className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-base font-bold text-[#18181B] truncate">
+                      Available Credit
+                    </h3>
+                    <p className="text-[11px] font-medium text-[#785B12] truncate">
+                      Auto-detected by card mode · Credit, Cash &amp; Both
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCreditBreakdownOpen(false)}
+                  aria-label="Close Available Credit window"
+                  className="w-8 h-8 rounded-xl bg-white/60 hover:bg-white text-[#785B12] hover:text-[#18181B] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+                {/* 1. Total Available Credit (Featured Hero Card) */}
+                <button
+                  type="button"
+                  onClick={() => setCreditBreakdownFilter('all')}
+                  aria-pressed={creditBreakdownFilter === 'all'}
+                  className={`home-sky-widget w-full rounded-[20px] px-4 sm:px-5 py-4 text-left text-white cursor-pointer transition-all ${
+                    creditBreakdownFilter === 'all'
+                      ? 'ring-2 ring-white/90 shadow-lg'
+                      : 'opacity-90 hover:opacity-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white/90">
+                      Total Available Credit
+                    </span>
+                    <span className="text-[11px] font-medium text-white/85 tabular-nums">
+                      {availableCreditBreakdown.allCards.length}{' '}
+                      {availableCreditBreakdown.allCards.length === 1 ? 'card' : 'cards'}
+                      {availableCreditBreakdown.totalCreditLimit > 0
+                        ? ` · Limit ${formatPeso(availableCreditBreakdown.totalCreditLimit)}`
+                        : ''}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 tabular-nums text-[26px] sm:text-[30px] font-bold tracking-[-0.025em] leading-tight">
+                    {formatPeso(availableCreditBreakdown.totalAvailableCredit)}
+                  </p>
+                </button>
+
+                {/* 2, 3, 4: Credit / Cash / Both Amounts */}
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+                  {/* Credit Only */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreditBreakdownFilter((prev) => (prev === 'credit' ? 'all' : 'credit'))
+                    }
+                    aria-pressed={creditBreakdownFilter === 'credit'}
+                    className={`rounded-[18px] p-3 sm:p-3.5 text-left transition-all cursor-pointer border ${
+                      creditBreakdownFilter === 'credit'
+                        ? 'bg-white border-[#0284C7] ring-2 ring-[#0284C7]/20 shadow-sm'
+                        : 'bg-white/85 hover:bg-white border-white/80 shadow-xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] sm:text-xs font-semibold text-[#0369A1]">
+                        Credit
+                      </span>
+                      <CreditCard className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                    </div>
+                    <p className="mt-1.5 tabular-nums text-[14px] sm:text-[17px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                      {formatPeso(availableCreditBreakdown.credit.total)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                      {availableCreditBreakdown.credit.cards.length}{' '}
+                      {availableCreditBreakdown.credit.cards.length === 1 ? 'card' : 'cards'}
+                    </p>
+                  </button>
+
+                  {/* Cash Only */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreditBreakdownFilter((prev) =>
+                        prev === 'cash_loan' ? 'all' : 'cash_loan'
+                      )
+                    }
+                    aria-pressed={creditBreakdownFilter === 'cash_loan'}
+                    className={`rounded-[18px] p-3 sm:p-3.5 text-left transition-all cursor-pointer border ${
+                      creditBreakdownFilter === 'cash_loan'
+                        ? 'bg-white border-emerald-600 ring-2 ring-emerald-500/20 shadow-sm'
+                        : 'bg-white/85 hover:bg-white border-white/80 shadow-xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] sm:text-xs font-semibold text-emerald-700">
+                        Cash
+                      </span>
+                      <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    </div>
+                    <p className="mt-1.5 tabular-nums text-[14px] sm:text-[17px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                      {formatPeso(availableCreditBreakdown.cash.total)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                      {availableCreditBreakdown.cash.cards.length}{' '}
+                      {availableCreditBreakdown.cash.cards.length === 1 ? 'card' : 'cards'}
+                    </p>
+                  </button>
+
+                  {/* Both (Credit & Cash) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreditBreakdownFilter((prev) => (prev === 'both' ? 'all' : 'both'))
+                    }
+                    aria-pressed={creditBreakdownFilter === 'both'}
+                    className={`rounded-[18px] p-3 sm:p-3.5 text-left transition-all cursor-pointer border ${
+                      creditBreakdownFilter === 'both'
+                        ? 'bg-white border-violet-600 ring-2 ring-violet-500/20 shadow-sm'
+                        : 'bg-white/85 hover:bg-white border-white/80 shadow-xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] sm:text-xs font-semibold text-violet-700">
+                        Both
+                      </span>
+                      <Layers className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                    </div>
+                    <p className="mt-1.5 tabular-nums text-[14px] sm:text-[17px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                      {formatPeso(availableCreditBreakdown.both.total)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                      {availableCreditBreakdown.both.cards.length}{' '}
+                      {availableCreditBreakdown.both.cards.length === 1 ? 'card' : 'cards'}
+                    </p>
+                  </button>
+                </div>
+
+                {/* Detected Cards Breakdown */}
+                <div className="rounded-[20px] bg-white/85 border border-white/90 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+                      {creditBreakdownFilter === 'all'
+                        ? 'Detected Credit Cards'
+                        : creditBreakdownFilter === 'credit'
+                          ? 'Credit-Only Cards'
+                          : creditBreakdownFilter === 'cash_loan'
+                            ? 'Cash-Only Cards'
+                            : 'Credit & Cash Cards'}
+                    </span>
+                    {creditBreakdownFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setCreditBreakdownFilter('all')}
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        Show all
+                      </button>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const visibleCards =
+                      creditBreakdownFilter === 'all'
+                        ? [
+                            ...availableCreditBreakdown.credit.cards,
+                            ...availableCreditBreakdown.cash.cards,
+                            ...availableCreditBreakdown.both.cards,
+                          ]
+                        : creditBreakdownFilter === 'credit'
+                          ? availableCreditBreakdown.credit.cards
+                          : creditBreakdownFilter === 'cash_loan'
+                            ? availableCreditBreakdown.cash.cards
+                            : availableCreditBreakdown.both.cards;
+
+                    if (visibleCards.length === 0) {
+                      return (
+                        <div className="py-5 text-center space-y-2">
+                          <p className="text-xs font-medium text-slate-500">
+                            {availableCreditBreakdown.allCards.length === 0
+                              ? 'No credit cards added yet.'
+                              : 'No cards configured in this category yet.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreditBreakdownOpen(false);
+                              onOpenCardsModal();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#18181B] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer transition-colors"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Manage Cards</span>
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="divide-y divide-slate-100">
+                        {visibleCards.map((item) => {
+                          const modeLabel =
+                            item.usageMode === 'credit'
+                              ? 'Credit'
+                              : item.usageMode === 'cash_loan'
+                                ? 'Cash'
+                                : 'Both';
+                          const modeClass =
+                            item.usageMode === 'credit'
+                              ? 'text-[#0369A1] bg-sky-50 border-sky-200/80'
+                              : item.usageMode === 'cash_loan'
+                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200/80'
+                                : 'text-violet-700 bg-violet-50 border-violet-200/80';
+
+                          return (
+                            <button
+                              key={item.card.id}
+                              type="button"
+                              onClick={() => {
+                                setCreditBreakdownOpen(false);
+                                onOpenCardsModal(item.card.id);
+                              }}
+                              title={`Edit ${item.card.name} usage mode`}
+                              className="w-full py-2.5 first:pt-1 last:pb-0.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 rounded-xl px-1.5 -mx-1.5 transition-colors cursor-pointer group"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <MiniCardArtwork presetId={item.card.presetId} className="w-9 h-6" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-xs sm:text-[13px] font-semibold text-slate-900 truncate">
+                                      {item.card.name}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${modeClass}`}
+                                    >
+                                      {modeLabel}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                                    Limit {formatPeso(item.creditLimit)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0">
+                                <p className="tabular-nums text-xs sm:text-sm font-bold text-slate-900">
+                                  {formatPeso(item.availableCredit)}
+                                </p>
+                                <p className="text-[10px] text-slate-400 group-hover:text-[#0284C7] transition-colors">
+                                  Available
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Add New Sell Business Modal */}
       <AnimatePresence>
         {addSellModalOpen && (
@@ -1647,57 +2025,52 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
               role="dialog"
               aria-modal="true"
               aria-label="Add Sell Business"
-              className="relative z-10 w-full max-w-md rounded-[26px] bg-white border border-slate-200/80 shadow-2xl overflow-hidden"
+              className="relative z-10 w-full max-w-sm rounded-2xl bg-white border border-slate-200/80 shadow-2xl overflow-hidden"
             >
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
                     <Store className="w-4 h-4" />
                   </div>
-                  <div>
-                    <h3 className="font-display text-base font-bold text-slate-900">
-                      Add Business · Sell
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Create a new sell business to track batches and profit.
-                    </p>
-                  </div>
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    New Sell Business
+                  </h3>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setAddSellModalOpen(false)}
                   aria-label="Close Add Business window"
-                  className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <form onSubmit={handleCreateSellBusiness} className="p-5 space-y-4">
+              <form onSubmit={handleCreateSellBusiness} className="p-4 space-y-3">
                 <div>
                   <label
                     htmlFor="sell-business-name-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
                   >
-                    Business Name
+                    Name
                   </label>
                   <input
                     id="sell-business-name-input"
                     type="text"
                     autoFocus
                     maxLength={120}
-                    placeholder="e.g., Scent Shop, Gadget Resell, Accessories Hub"
+                    placeholder="Business name"
                     value={newSellName}
                     onChange={(e) => {
                       setNewSellName(e.target.value);
                       setNewSellError(null);
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
                     required
                   />
                   {newSellError && (
-                    <p className="mt-1.5 text-xs font-medium text-rose-600">{newSellError}</p>
+                    <p className="mt-1 text-xs font-medium text-rose-600">{newSellError}</p>
                   )}
                 </div>
 
@@ -1705,15 +2078,15 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setAddSellModalOpen(false)}
-                    className="px-4 min-h-[40px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-sm font-semibold cursor-pointer transition-colors"
+                    className="px-3.5 min-h-[36px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-xs font-semibold cursor-pointer transition-colors"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 min-h-[40px] rounded-full lg-btn-primary text-sm font-semibold cursor-pointer"
+                    className="px-4 min-h-[36px] rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
                   >
-                    Create Business
+                    Create
                   </button>
                 </div>
               </form>

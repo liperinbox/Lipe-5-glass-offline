@@ -56,6 +56,7 @@ import {
   isCardCashflowSyncActive,
   syncCardCashflowReflections,
 } from './utils/cardCashflowSync';
+import { projectStateForTimeMachine } from './utils/timeMachine';
 import {
   clearLedgerStorage,
   EMPTY_LEDGER_STATE,
@@ -88,6 +89,7 @@ import {
   pushFullLedgerToFirestore,
   syncLedgerChangesToFirestore,
 } from './utils/firestoreLedger';
+import { syncRecentUsageFromLedgerState } from './utils/recentUsage';
 
 function hydrateLedgerState(initial: LedgerState): LedgerState {
   const currentToday = getTodayDateKey();
@@ -197,7 +199,11 @@ function UserLedgerWorkspace() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [cashflowNavTick, setCashflowNavTick] = useState<number>(0);
-  const [todayKey, setTodayKey] = useState<string>(() => getTodayDateKey());
+  const [realtimeTodayKey, setRealtimeTodayKey] = useState<string>(() => getTodayDateKey());
+  const [timeMachineDate, setTimeMachineDate] = useState<string | null>(null);
+  const todayKey = timeMachineDate ?? realtimeTodayKey;
+  const isTimeMachineActive =
+    timeMachineDate !== null && timeMachineDate !== realtimeTodayKey;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const latestStateRef = useRef<LedgerState>(state);
@@ -225,6 +231,11 @@ function UserLedgerWorkspace() {
     },
     []
   );
+
+  // Keep most-recently-used option ordering synced with ledger activity
+  useEffect(() => {
+    syncRecentUsageFromLedgerState(state);
+  }, [state]);
 
   // Reconcile local & Firestore records when a verified user signs in
   useEffect(() => {
@@ -445,11 +456,11 @@ function UserLedgerWorkspace() {
     ]
   );
 
-  // Keep todayKey live in real time across midnight or tab focus
+  // Keep realtimeTodayKey live in real time across midnight or tab focus
   useEffect(() => {
     const refreshToday = () => {
       const next = getTodayDateKey();
-      setTodayKey((prev) => (prev === next ? prev : next));
+      setRealtimeTodayKey((prev) => (prev === next ? prev : next));
     };
     const timer = window.setInterval(refreshToday, 30_000);
     window.addEventListener('focus', refreshToday);
@@ -461,33 +472,54 @@ function UserLedgerWorkspace() {
     };
   }, []);
 
-  // Keep viewedMonth synced to the current real-time month if unset
+  // Keep viewedMonth synced to the current active month if unset
   useEffect(() => {
     if (state.rootMonth && !viewedMonth) {
-      setViewedMonth(getTodayDateKey().slice(0, 7));
+      setViewedMonth(todayKey.slice(0, 7));
     }
-  }, [state.rootMonth, viewedMonth]);
+  }, [state.rootMonth, viewedMonth, todayKey]);
+
+  const viewState = useMemo(
+    () => projectStateForTimeMachine(state, timeMachineDate, realtimeTodayKey),
+    [state, timeMachineDate, realtimeTodayKey]
+  );
 
   const hiddenIds = useMemo(
-    () => new Set(state.transactions.filter((t) => t.hidden === true).map((t) => t.id)),
-    [state.transactions]
+    () => new Set(viewState.transactions.filter((t) => t.hidden === true).map((t) => t.id)),
+    [viewState.transactions]
   );
 
   const computed = useMemo(
-    () => computeLedger(state, viewedMonth, hiddenIds),
-    [state, viewedMonth, hiddenIds]
+    () => computeLedger(viewState, viewedMonth, hiddenIds),
+    [viewState, viewedMonth, hiddenIds]
   );
+
+  const handleViewTimeMachineDate = useCallback((dateKey: string) => {
+    if (!isValidDateKey(dateKey)) return;
+    const liveToday = getTodayDateKey();
+    setRealtimeTodayKey(liveToday);
+    setTimeMachineDate(dateKey === liveToday ? null : dateKey);
+    setViewedMonth(dateKey.slice(0, 7));
+  }, []);
+
+  const handleReturnToRealtimeToday = useCallback(() => {
+    const liveToday = getTodayDateKey();
+    setRealtimeTodayKey(liveToday);
+    setTimeMachineDate(null);
+    setViewedMonth(liveToday.slice(0, 7));
+  }, []);
 
   const navigateToCashflow = useCallback(() => {
     const liveToday = getTodayDateKey();
-    setTodayKey(liveToday);
-    setViewedMonth(liveToday.slice(0, 7));
+    setRealtimeTodayKey(liveToday);
+    const activeDay = timeMachineDate ?? liveToday;
+    setViewedMonth(activeDay.slice(0, 7));
     setIsAllTime(false);
     setCalendarPageOpen(false);
     setActiveTab('ledger');
     setCashflowNavTick((n) => n + 1);
     scrollContainerRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [timeMachineDate]);
 
   const isUninitialized =
     state.rootMonth === null &&
@@ -692,19 +724,19 @@ function UserLedgerWorkspace() {
         },
       ];
 
-  const currentOnHandBalance = computeCurrentOnHandBalance(state, todayKey, hiddenIds);
+  const currentOnHandBalance = computeCurrentOnHandBalance(viewState, todayKey, hiddenIds);
   const futureSavingsBalance = computed.allTime?.endingBalance ?? currentOnHandBalance;
 
-  const activeCards = isAdmin ? state.cards ?? [] : [];
+  const activeCards = isAdmin ? viewState.cards ?? [] : [];
 
   // Realtime Future Payables strictly after Today (past dates & today excluded)
-  const unpaidTxRows = state.transactions.filter((t) =>
+  const unpaidTxRows = viewState.transactions.filter((t) =>
     isStrictFuturePayable({ ...t, isHidden: hiddenIds.has(t.id) }, todayKey)
   );
   const creditCardStatementRows: Transaction[] = activeCards
     .filter((card) => card.kind === 'credit')
     .map((card): Transaction | null => {
-      const metrics = computeCreditCardMetrics(card, state.transactions, todayKey, hiddenIds);
+      const metrics = computeCreditCardMetrics(card, viewState.transactions, todayKey, hiddenIds);
       if (metrics.priorityAmount <= 0) return null;
       if (!isValidDateKey(metrics.priorityDueDateKey) || metrics.priorityDueDateKey <= todayKey) {
         return null;
@@ -3389,6 +3421,12 @@ function UserLedgerWorkspace() {
         alerts={alerts}
         paymentPriorities={paymentPriorities}
         isHomeDotGrid
+        activeDateKey={todayKey}
+        realtimeTodayKey={realtimeTodayKey}
+        isTimeMachineActive={isTimeMachineActive}
+        showDateButton={activeTab === 'home' || isTimeMachineActive}
+        onViewDate={handleViewTimeMachineDate}
+        onReturnToday={handleReturnToRealtimeToday}
         onJumpToRow={handleJumpToRow}
         onOpenCardPriority={(card) => {
           setFocusedCardId(card.id);
@@ -3403,19 +3441,20 @@ function UserLedgerWorkspace() {
         <main className="max-w-6xl w-full mx-auto px-4 sm:px-6">
           {activeTab === 'home' && (
             <HomeDashboard
-              userName={state.profile?.name ?? ''}
+              userName={viewState.profile?.name ?? ''}
               currentOnHandBalance={currentOnHandBalance}
               totalUnpaidDebt={totalUnpaidDebt}
               unpaidDebtCount={unpaidDebtCount}
               unpaidOutflows={unpaidOutflowRows}
               lowestPoint={futureLowestPoint}
-              apps={state.apps ?? []}
-              categories={state.categories ?? []}
-              friends={state.friends ?? []}
+              apps={viewState.apps ?? []}
+              categories={viewState.categories ?? []}
+              friends={viewState.friends ?? []}
               cards={activeCards}
-              ledgerState={state}
+              ledgerState={viewState}
               hiddenIds={hiddenIds}
-              deficitBankTransactions={state.deficitBankTransactions ?? []}
+              todayKey={todayKey}
+              deficitBankTransactions={viewState.deficitBankTransactions ?? []}
               onAddDeficitBankTransaction={handleAddDeficitBankTransaction}
               onUpdateDeficitBankTransaction={handleUpdateDeficitBankTransaction}
               onDeleteDeficitBankTransaction={handleDeleteDeficitBankTransaction}
@@ -3446,7 +3485,7 @@ function UserLedgerWorkspace() {
             <div className="space-y-6">
               <LedgerTable
                 rows={activeRows}
-                allTransactions={state.transactions}
+                allTransactions={viewState.transactions}
                 isAllTime={isAllTime}
                 onToggleAllTime={setIsAllTime}
                 viewedMonth={activeViewedMonth}
@@ -3497,7 +3536,7 @@ function UserLedgerWorkspace() {
 
           {isAdmin && activeTab === 'finance' && (
             <FinanceWorkspace
-              state={state}
+              state={viewState}
               todayKey={todayKey}
               hiddenIds={hiddenIds}
               currentOnHandBalance={currentOnHandBalance}
@@ -3540,7 +3579,7 @@ function UserLedgerWorkspace() {
 
           {isAdmin && activeTab === 'business' && (
             <BusinessWorkspace
-              state={state}
+              state={viewState}
               todayKey={todayKey}
               hiddenIds={hiddenIds}
               onToggleBusinessLoanEnabled={handleToggleBusinessLoanEnabled}
@@ -3590,7 +3629,7 @@ function UserLedgerWorkspace() {
 
           {activeTab === 'me' && calendarPageOpen && (
             <CalendarWorkspace
-              state={state}
+              state={viewState}
               todayKey={todayKey}
               hiddenIds={hiddenIds}
               onBack={() => {
@@ -3648,16 +3687,16 @@ function UserLedgerWorkspace() {
         defaultMonthKey={activeViewedMonth}
         initialDate={txModalInitialDate}
         isAdmin={isAdmin}
-        apps={state.apps ?? []}
-        categories={state.categories ?? []}
-        friends={state.friends ?? []}
+        apps={viewState.apps ?? []}
+        categories={viewState.categories ?? []}
+        friends={viewState.friends ?? []}
         cards={activeCards}
-        transactions={state.transactions}
-        financeTransactions={state.financeTransactions ?? []}
+        transactions={viewState.transactions}
+        financeTransactions={viewState.financeTransactions ?? []}
         hiddenIds={hiddenIds}
-        rootBalance={state.rootBalance}
+        rootBalance={viewState.rootBalance}
         defaultTodayKey={todayKey}
-        defaultSavingsAppId={state.defaultSavingsAppId}
+        defaultSavingsAppId={viewState.defaultSavingsAppId}
         onClose={() => {
           setTxModalOpen(false);
           setTxModalInitialDate(null);
@@ -3678,15 +3717,15 @@ function UserLedgerWorkspace() {
         loanGroupId={loanEditState.loanGroupId}
         existingIds={loanEditState.existingIds}
         isAdmin={isAdmin}
-        apps={state.apps ?? []}
-        categories={state.categories ?? []}
-        friends={state.friends ?? []}
+        apps={viewState.apps ?? []}
+        categories={viewState.categories ?? []}
+        friends={viewState.friends ?? []}
         cards={activeCards}
-        transactions={state.transactions}
-        financeTransactions={state.financeTransactions ?? []}
+        transactions={viewState.transactions}
+        financeTransactions={viewState.financeTransactions ?? []}
         hiddenIds={hiddenIds}
         defaultTodayKey={todayKey}
-        defaultSavingsAppId={state.defaultSavingsAppId}
+        defaultSavingsAppId={viewState.defaultSavingsAppId}
         onClose={() =>
           setLoanEditState({
             isOpen: false,
@@ -3706,7 +3745,7 @@ function UserLedgerWorkspace() {
         <>
           <CardsModal
             isOpen={cardsModalOpen}
-            state={state}
+            state={viewState}
             todayKey={todayKey}
             initialFocusCardId={focusedCardId}
             financeIsolated={activeTab === 'finance' || (activeTab === 'home' && !focusedCardId)}
@@ -3721,7 +3760,7 @@ function UserLedgerWorkspace() {
 
           <AutomationModal
             isOpen={automationModalOpen}
-            state={state}
+            state={viewState}
             todayKey={todayKey}
             initialEditRuleId={focusedAutomationId}
             onClose={() => {

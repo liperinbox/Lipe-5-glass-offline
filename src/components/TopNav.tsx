@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Calendar,
   CalendarClock,
   CheckCircle2,
+  History,
   X,
 } from 'lucide-react';
 import { ComputedTransactionRow, UserCard } from '../types/ledger';
@@ -11,12 +13,14 @@ import { formatPeso } from '../utils/currency';
 import {
   RankedPaymentPriority,
   UPCOMING_ALERT_WINDOW_DAYS,
+  formatShortDueDate,
 } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
 import { CategoryLogoGlyph } from '../utils/categoryEssentials';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { TimeMachineModal } from './TimeMachineModal';
 
 interface TopNavProps {
   alerts?: {
@@ -28,6 +32,12 @@ interface TopNavProps {
   onJumpToRow: (row: ComputedTransactionRow) => void;
   onOpenCardPriority?: (card: UserCard) => void;
   isHomeDotGrid?: boolean;
+  activeDateKey?: string;
+  realtimeTodayKey?: string;
+  isTimeMachineActive?: boolean;
+  showDateButton?: boolean;
+  onViewDate?: (dateKey: string) => void;
+  onReturnToday?: () => void;
 }
 
 const PrioritySourceAvatar: React.FC<{ item: RankedPaymentPriority; compact?: boolean }> = ({
@@ -95,8 +105,15 @@ export const TopNav: React.FC<TopNavProps> = ({
   onJumpToRow,
   onOpenCardPriority,
   isHomeDotGrid = false,
+  activeDateKey,
+  realtimeTodayKey,
+  isTimeMachineActive = false,
+  showDateButton = false,
+  onViewDate,
+  onReturnToday,
 }) => {
   const [openAlerts, setOpenAlerts] = useState(false);
+  const [timeMachineOpen, setTimeMachineOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   const topPriority = paymentPriorities[0] ?? null;
@@ -134,8 +151,38 @@ export const TopNav: React.FC<TopNavProps> = ({
           imgClassName="h-7 sm:h-8 w-auto"
         />
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <PWAInstallButton variant="header" />
+
+          {showDateButton && activeDateKey && (
+            <button
+              type="button"
+              aria-label={
+                isTimeMachineActive
+                  ? `Viewing date ${formatShortDueDate(activeDateKey, true)} — open calendar`
+                  : `Today ${formatShortDueDate(activeDateKey, true)} — open calendar`
+              }
+              onClick={() => {
+                setOpenAlerts(false);
+                setTimeMachineOpen(true);
+              }}
+              className={`h-10 sm:h-11 px-3 sm:px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs sm:text-[13px] font-semibold tabular-nums cursor-pointer transition-all duration-150 active:scale-95 whitespace-nowrap ${
+                isTimeMachineActive
+                  ? 'bg-[#E0F4FF] border border-[#31b5ff] text-[#0369A1] shadow-xs'
+                  : isHomeDotGrid
+                    ? 'home-widget-box text-[#18181B]'
+                    : 'lg-glass-control text-[#525866]'
+              }`}
+            >
+              {isTimeMachineActive ? (
+                <History className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={2.2} />
+              ) : (
+                <Calendar className="w-3.5 h-3.5 text-[#31b5ff] shrink-0" strokeWidth={2.2} />
+              )}
+              <span>{formatShortDueDate(activeDateKey, true)}</span>
+            </button>
+          )}
+
           <div className="relative" ref={popoverRef}>
             <button
               type="button"
@@ -308,6 +355,18 @@ export const TopNav: React.FC<TopNavProps> = ({
           </div>
         </div>
       </div>
+
+      {activeDateKey && realtimeTodayKey && onViewDate && onReturnToday && (
+        <TimeMachineModal
+          isOpen={timeMachineOpen}
+          activeDateKey={activeDateKey}
+          realtimeTodayKey={realtimeTodayKey}
+          isTimeMachineActive={isTimeMachineActive}
+          onViewDate={onViewDate}
+          onReturnToday={onReturnToday}
+          onClose={() => setTimeMachineOpen(false)}
+        />
+      )}
     </header>
   );
 };

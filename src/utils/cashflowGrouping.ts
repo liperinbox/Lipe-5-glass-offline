@@ -1,5 +1,5 @@
 import { ComputedTransactionRow, TransactionType, UserCard } from '../types/ledger';
-import { buildDateForMonthDay } from './cardManagement';
+import { buildDateForMonthDay, isCardScheduledDueDate } from './cardManagement';
 
 export type CashflowTimelineItem =
   | {
@@ -235,8 +235,11 @@ export function buildGroupedTimelineEntries(
       ) {
         const dueCardInfo = dueCardById.get(candidateCardId);
         if (dueCardInfo) {
-          const expectedDueDate = buildDateForMonthDay(row.monthKey, dueCardInfo.dueDay);
-          if (row.date === expectedDueDate) {
+          const matchesDueDate =
+            dueCardInfo.card.kind === 'credit'
+              ? isCardScheduledDueDate(dueCardInfo.card, row.date)
+              : row.date === buildDateForMonthDay(row.monthKey, dueCardInfo.dueDay);
+          if (matchesDueDate) {
             const bucketKey = `card-due::${row.date}::${dueCardInfo.card.id}`;
             const existing = buckets.get(bucketKey);
             if (existing) {

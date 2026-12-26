@@ -42,7 +42,7 @@ import {
   isDefaultAutomationTag,
   isSalaryAutomationTag,
 } from '../utils/automationSync';
-import { MiniCardArtwork, formatOrdinalDay } from '../utils/cardManagement';
+import { MiniCardArtwork, formatCardDueScheduleLabel, formatOrdinalDay } from '../utils/cardManagement';
 import {
   CategoryLogoGlyph,
   ESSENTIAL_CATEGORIES,
@@ -55,6 +55,7 @@ import { getMonthName } from '../utils/date';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface AutomationModalProps {
@@ -116,14 +117,16 @@ export const AutomationModal: React.FC<AutomationModalProps> = ({
   const apps = state.apps ?? [];
   const categories = state.categories ?? [];
   const friends = state.friends ?? [];
-  const creditCards = useMemo<UserCard[]>(
+  const rawCreditCards = useMemo<UserCard[]>(
     () => (state.cards ?? []).filter((c) => c.kind === 'credit'),
     [state.cards]
   );
-  const savingsApps = useMemo<UserApp[]>(
+  const creditCards = useSortedByRecentUse(rawCreditCards, 'card');
+  const rawSavingsApps = useMemo<UserApp[]>(
     () => apps.filter((a) => a.kind === 'savings'),
     [apps]
   );
+  const savingsApps = useSortedByRecentUse(rawSavingsApps, 'app');
   const currentYear = Number(todayKey.slice(0, 4)) || new Date().getFullYear();
 
   const appMap = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
@@ -1370,7 +1373,7 @@ export const AutomationModal: React.FC<AutomationModalProps> = ({
                       <span className="text-xs font-semibold text-slate-600">Card to Use</span>
                       {selectedLoanCard && (
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          Due {formatOrdinalDay(selectedLoanCard.dueDay)}
+                          {formatCardDueScheduleLabel(selectedLoanCard)}
                         </span>
                       )}
                     </div>
@@ -1390,7 +1393,16 @@ export const AutomationModal: React.FC<AutomationModalProps> = ({
                               key={card.id}
                               type="button"
                               onClick={() => {
+                                recordRecentUse('card', card.id);
                                 setLoanCardId(card.id);
+                                if (!editingRule) {
+                                  setLoanInterestStr(
+                                    card.defaultMonthlyInterestPct &&
+                                      card.defaultMonthlyInterestPct > 0
+                                      ? String(card.defaultMonthlyInterestPct)
+                                      : ''
+                                  );
+                                }
                                 setFormError(null);
                               }}
                               className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all cursor-pointer min-w-0 ${
@@ -1405,7 +1417,7 @@ export const AutomationModal: React.FC<AutomationModalProps> = ({
                                   {card.name}
                                 </p>
                                 <p className="text-[10px] text-slate-500 tabular-nums leading-tight mt-0.5">
-                                  Due {formatOrdinalDay(card.dueDay)}
+                                  {formatCardDueScheduleLabel(card)}
                                 </p>
                               </div>
                               {active && (
@@ -1453,7 +1465,10 @@ export const AutomationModal: React.FC<AutomationModalProps> = ({
                       <select
                         id="loan-auto-bank"
                         value={loanDepositBankId}
-                        onChange={(e) => setLoanDepositBankId(e.target.value)}
+                        onChange={(e) => {
+                          setLoanDepositBankId(e.target.value);
+                          if (e.target.value) recordRecentUse('app', e.target.value);
+                        }}
                         className="w-full h-10 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:bg-white focus:border-violet-400"
                       >
                         <option value="">Cashflow (Main)</option>

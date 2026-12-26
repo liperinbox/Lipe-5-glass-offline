@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Users } from 'lucide-react';
 import { UserFriend } from '../types/ledger';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 
 interface FinanceFriendsCarouselProps {
   friends: UserFriend[];
@@ -22,6 +23,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
   onAddFriend,
   hideHeader = false,
 }) => {
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const rafRef = useRef<number | null>(null);
@@ -30,7 +32,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
 
   const updateVisualFocus = useCallback(() => {
     const container = scrollRef.current;
-    if (!container || friends.length === 0) return;
+    if (!container || sortedFriends.length === 0) return;
 
     const containerRect = container.getBoundingClientRect();
     const centerX = containerRect.left + containerRect.width / 2;
@@ -40,7 +42,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
     let closestDist = Number.POSITIVE_INFINITY;
     const nextStyles: Array<{ opacity: number; scale: number }> = [];
 
-    for (let i = 0; i < friends.length; i += 1) {
+    for (let i = 0; i < sortedFriends.length; i += 1) {
       const el = itemRefs.current[i];
       if (!el) {
         nextStyles.push({ opacity: i === 0 ? 1 : 0.45, scale: i === 0 ? 1 : 0.86 });
@@ -62,14 +64,14 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
 
     setCenterIndex(closestIdx);
     setItemStyles(nextStyles);
-  }, [friends.length]);
+  }, [sortedFriends.length]);
 
   useEffect(() => {
-    // Center the middle friend initially when there are multiple friends
+    // Center the most recently used friend (index 0) initially
     const container = scrollRef.current;
-    if (!container || friends.length === 0) return;
+    if (!container || sortedFriends.length === 0) return;
 
-    const initialIdx = friends.length > 2 ? Math.floor(friends.length / 2) : 0;
+    const initialIdx = 0;
     const targetEl = itemRefs.current[initialIdx];
     if (targetEl) {
       const scrollLeft =
@@ -84,7 +86,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
       window.cancelAnimationFrame(frame);
       window.removeEventListener('resize', onResize);
     };
-  }, [friends.length, updateVisualFocus]);
+  }, [sortedFriends.length, updateVisualFocus]);
 
   const handleScroll = () => {
     if (rafRef.current !== null) return;
@@ -103,6 +105,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
   }, []);
 
   const handleFriendClick = (friend: UserFriend, idx: number) => {
+    recordRecentUse('friend', friend.id);
     const container = scrollRef.current;
     const el = itemRefs.current[idx];
     if (container && el) {
@@ -171,7 +174,7 @@ export const FinanceFriendsCarousel: React.FC<FinanceFriendsCarouselProps> = ({
             onScroll={handleScroll}
             className="flex items-center gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth px-[calc(50%-28px)] py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            {friends.map((friend, idx) => {
+            {sortedFriends.map((friend, idx) => {
               const visual = itemStyles[idx] ?? {
                 opacity: idx === centerIndex ? 1 : 0.45,
                 scale: idx === centerIndex ? 1 : 0.86,

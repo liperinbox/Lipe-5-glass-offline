@@ -14,6 +14,7 @@ import {
 } from '../utils/cardManagement';
 import { formatPeso } from '../utils/currency';
 import { formatShortDueDate } from '../utils/paymentPriority';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 
 type TimelineEventKind = 'transaction' | 'due' | 'payment';
 type TimelineFilter = 'all' | TimelineEventKind;
@@ -66,6 +67,8 @@ export const AllCreditCardsTimeline: React.FC<AllCreditCardsTimelineProps> = ({
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string>('all');
   const [expanded, setExpanded] = useState(false);
+
+  const sortedCreditCards = useSortedByRecentUse(creditCards, 'card');
 
   const creditCardMap = useMemo(
     () => new Map(creditCards.map((c) => [c.id, c])),
@@ -348,11 +351,17 @@ export const AllCreditCardsTimeline: React.FC<AllCreditCardsTimelineProps> = ({
               <select
                 aria-label="Filter by credit card"
                 value={effectiveCardId}
-                onChange={(e) => setSelectedCardId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedCardId(nextId);
+                  if (nextId !== 'all') {
+                    recordRecentUse('card', nextId);
+                  }
+                }}
                 className="h-7 px-2 rounded-xl lg-glass-control text-[11px] font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#31b5ff]/40 cursor-pointer max-w-[136px]"
               >
                 <option value="all">All Credit Cards</option>
-                {creditCards.map((c) => (
+                {sortedCreditCards.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

@@ -13,12 +13,14 @@ import {
 interface MonthNavigatorProps {
   viewedMonth: string;
   isAllTime: boolean;
+  todayKey?: string;
   onSelectMonth: (ym: string) => void;
 }
 
 export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
   viewedMonth,
   isAllTime,
+  todayKey,
   onSelectMonth,
 }) => {
   const { year, month } = parseMonthKey(viewedMonth);
@@ -41,7 +43,7 @@ export const MonthNavigator: React.FC<MonthNavigatorProps> = ({
     onSelectMonth(toMonthKey(num, month));
   };
 
-  const currentMonthKey = getCurrentMonthKey();
+  const currentMonthKey = todayKey ? todayKey.slice(0, 7) : getCurrentMonthKey();
 
   return (
     <section className="space-y-3">

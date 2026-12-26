@@ -24,6 +24,7 @@ import {
   IsolatedCreditCardMetrics,
   computeCreditCardChargeDueDate,
   computeCreditCardInstallmentSchedule,
+  formatCardDueScheduleLabel,
   formatOrdinalDay,
 } from '../utils/cardManagement';
 import { formatPeso, parseNumericInput } from '../utils/currency';
@@ -31,6 +32,7 @@ import { FinanceLoanItem } from '../utils/financeLoans';
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, sortByRecentUse, useRecentUsageVersion } from '../utils/recentUsage';
 import { AppAccountModal } from './AppAccountModal';
 import { CategoryModal } from './CategoryModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -138,8 +140,12 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
 
+  const cardUsageMode = card.creditUsageMode ?? 'both';
+  const defaultChargeKind: ChargeKind =
+    cardUsageMode === 'cash_loan' ? 'cash' : 'credit';
+
   // Add Transaction state (Credit vs Cash Loan switch, Bank savings store, Tags, Amount + Interest % + Terms, Date, Description)
-  const [chargeKind, setChargeKind] = useState<ChargeKind>('credit');
+  const [chargeKind, setChargeKind] = useState<ChargeKind>(defaultChargeKind);
   const [cashDepositBankId, setCashDepositBankId] = useState<string>('');
   const [addCashBankModalOpen, setAddCashBankModalOpen] = useState(false);
   const [tagKind, setTagKind] = useState<TransactionSourceKind | undefined>(undefined);
@@ -175,13 +181,17 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
     setComposerMode(null);
     setEditingEntryId(null);
     setEditingGroupId(null);
-    setChargeKind('credit');
+    setChargeKind(defaultChargeKind);
     setCashDepositBankId('');
     setTagKind(undefined);
     setTagId(undefined);
     setActiveTagPickerKind(null);
     setChargeAmountStr('');
-    setChargeInterestStr('');
+    setChargeInterestStr(
+      card.defaultMonthlyInterestPct && card.defaultMonthlyInterestPct > 0
+        ? String(card.defaultMonthlyInterestPct)
+        : ''
+    );
     setChargeTermsStr('');
     setChargeDate(todayKey);
     setChargeDescription('');
@@ -190,7 +200,7 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
     setPaymentDate(todayKey);
     setPaymentNote('');
     setFormError(null);
-  }, [card.id, todayKey]);
+  }, [card.id, card.defaultMonthlyInterestPct, defaultChargeKind, todayKey]);
 
   // Auto-dismiss brief confirmation banner
   useEffect(() => {
@@ -214,16 +224,43 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
 
   const bankById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
 
+  const recentUsageVersion = useRecentUsageVersion();
+
+  const sortedAllSavingsBanks = useMemo<FundedBankOption[]>(() => {
+    void recentUsageVersion;
+    const byId = new Map(allSavingsBanks.map((entry) => [entry.bank.id, entry]));
+    const ordered = sortByRecentUse(
+      allSavingsBanks.map((entry) => entry.bank),
+      'app'
+    );
+    return ordered
+      .map((bank) => byId.get(bank.id))
+      .filter((entry): entry is FundedBankOption => Boolean(entry));
+  }, [allSavingsBanks, recentUsageVersion]);
+
   // When editing an existing payment, keep its original bank selectable even if its current balance is 0
   const selectablePaymentBanks = useMemo<FundedBankOption[]>(() => {
-    if (!editingEntryId || !paymentSourceBankId) return fundedBanks;
-    if (fundedBanks.some((item) => item.bank.id === paymentSourceBankId)) {
-      return fundedBanks;
+    void recentUsageVersion;
+    let baseList = fundedBanks;
+    if (
+      editingEntryId &&
+      paymentSourceBankId &&
+      !fundedBanks.some((item) => item.bank.id === paymentSourceBankId)
+    ) {
+      const existingBank = bankById.get(paymentSourceBankId);
+      if (existingBank) {
+        baseList = [{ bank: existingBank, currentBalance: 0 }, ...fundedBanks];
+      }
     }
-    const existingBank = bankById.get(paymentSourceBankId);
-    if (!existingBank) return fundedBanks;
-    return [{ bank: existingBank, currentBalance: 0 }, ...fundedBanks];
-  }, [editingEntryId, paymentSourceBankId, fundedBanks, bankById]);
+    const byId = new Map(baseList.map((entry) => [entry.bank.id, entry]));
+    const ordered = sortByRecentUse(
+      baseList.map((entry) => entry.bank),
+      'app'
+    );
+    return ordered
+      .map((bank) => byId.get(bank.id))
+      .filter((entry): entry is FundedBankOption => Boolean(entry));
+  }, [editingEntryId, paymentSourceBankId, fundedBanks, bankById, recentUsageVersion]);
 
   // Keep selected payment bank valid if selectablePaymentBanks changes
   useEffect(() => {
@@ -302,12 +339,16 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
     setComposerMode(mode);
     setFormError(null);
     if (mode === 'charge') {
-      setChargeKind('credit');
+      setChargeKind(defaultChargeKind);
       setCashDepositBankId(defaultSavingsAppId ?? allSavingsBanks[0]?.bank.id ?? '');
       setTagKind(undefined);
       setTagId(undefined);
       setChargeAmountStr('');
-      setChargeInterestStr('');
+      setChargeInterestStr(
+        card.defaultMonthlyInterestPct && card.defaultMonthlyInterestPct > 0
+          ? String(card.defaultMonthlyInterestPct)
+          : ''
+      );
       setChargeTermsStr('');
       setChargeDate(todayKey);
       setChargeDescription('');
@@ -555,8 +596,11 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
             kind="credit"
           />
           <p className="mt-2.5 text-center text-xs text-[#808796]">
-            Cuts {formatOrdinalDay(cycleEndDay)} · Statement {formatOrdinalDay(statementDay)} · Due{' '}
-            {formatOrdinalDay(card.dueDay)}
+            Cuts {formatOrdinalDay(cycleEndDay)} · Statement {formatOrdinalDay(statementDay)} ·{' '}
+            {formatCardDueScheduleLabel(card)}
+            {card.defaultMonthlyInterestPct && card.defaultMonthlyInterestPct > 0
+              ? ` · ${card.defaultMonthlyInterestPct}%/mo`
+              : ''}
           </p>
         </motion.div>
 
@@ -676,52 +720,77 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
               </button>
             </div>
 
-            {/* Credit vs Cash (Cash Loan) Switch */}
+            {/* Credit vs Cash (Cash Loan) Switch or Auto-Set Card Mode Indicator */}
             <div className="space-y-2.5">
-              <div
-                role="radiogroup"
-                aria-label="Transaction type: Credit or Cash Loan"
-                className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={chargeKind === 'credit'}
-                  onClick={() => {
-                    setChargeKind('credit');
-                    setFormError(null);
-                  }}
-                  className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    chargeKind === 'credit'
-                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
+              {cardUsageMode === 'both' ||
+              (Boolean(editingEntryId) &&
+                ((cardUsageMode === 'credit' && chargeKind === 'cash') ||
+                  (cardUsageMode === 'cash_loan' && chargeKind === 'credit'))) ? (
+                <div
+                  role="radiogroup"
+                  aria-label="Transaction type: Credit or Cash Loan"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80"
                 >
-                  <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                  <span>Credit</span>
-                </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={chargeKind === 'credit'}
+                    onClick={() => {
+                      setChargeKind('credit');
+                      setFormError(null);
+                    }}
+                    className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      chargeKind === 'credit'
+                        ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span>Credit</span>
+                  </button>
 
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={chargeKind === 'cash'}
-                  onClick={() => {
-                    setChargeKind('cash');
-                    if (!cashDepositBankId && (defaultSavingsAppId || allSavingsBanks[0]?.bank.id)) {
-                      setCashDepositBankId(defaultSavingsAppId ?? allSavingsBanks[0]?.bank.id ?? '');
-                    }
-                    setFormError(null);
-                  }}
-                  className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={chargeKind === 'cash'}
+                    onClick={() => {
+                      setChargeKind('cash');
+                      if (!cashDepositBankId && (defaultSavingsAppId || allSavingsBanks[0]?.bank.id)) {
+                        setCashDepositBankId(defaultSavingsAppId ?? allSavingsBanks[0]?.bank.id ?? '');
+                      }
+                      setFormError(null);
+                    }}
+                    className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      chargeKind === 'cash'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Banknote className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cash (Cash Loan)</span>
+                  </button>
+                </div>
+              ) : (
+                <div
+                  className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-semibold ${
                     chargeKind === 'cash'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
+                      ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
                   }`}
                 >
-                  <Banknote className="w-3.5 h-3.5 shrink-0" />
-                  <span>Cash (Cash Loan)</span>
-                </button>
-              </div>
+                  <span className="inline-flex items-center gap-1.5">
+                    {chargeKind === 'cash' ? (
+                      <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <CreditCard className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    )}
+                    <span>{chargeKind === 'cash' ? 'Cash (Cash Loan)' : 'Credit'}</span>
+                  </span>
+                  <span className="text-[11px] font-medium opacity-75">
+                    Auto-set by card
+                  </span>
+                </div>
+              )}
 
               {/* Savings Bank Store Selector (shown when Cash / Cash Loan is selected) */}
               <AnimatePresence initial={false}>
@@ -774,13 +843,14 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                             allSavingsBanks.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
                           }`}
                         >
-                          {allSavingsBanks.map(({ bank, currentBalance }) => {
+                          {sortedAllSavingsBanks.map(({ bank, currentBalance }) => {
                             const isSelected = cashDepositBankId === bank.id;
                             return (
                               <button
                                 key={bank.id}
                                 type="button"
                                 onClick={() => {
+                                  recordRecentUse('app', bank.id);
                                   setCashDepositBankId(bank.id);
                                   setFormError(null);
                                 }}
@@ -1066,10 +1136,10 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                   <p className="text-[10.5px] text-[#0284C7] font-medium">
                     {chargeKind === 'cash'
                       ? chargeSchedulePreview.terms > 1
-                        ? `Due outflows: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} → ${formatShortDueDate(chargeSchedulePreview.items[chargeSchedulePreview.items.length - 1].dueDate)} (every ${formatOrdinalDay(card.dueDay)}) in Finance & Cashflow`
+                        ? `Due outflows: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} → ${formatShortDueDate(chargeSchedulePreview.items[chargeSchedulePreview.items.length - 1].dueDate)} (${formatCardDueScheduleLabel(card, '')}) in Finance & Cashflow`
                         : `Due outflow: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} in Finance & Cashflow`
                       : chargeSchedulePreview.terms > 1
-                        ? `Due dates: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} → ${formatShortDueDate(chargeSchedulePreview.items[chargeSchedulePreview.items.length - 1].dueDate)} (every ${formatOrdinalDay(card.dueDay)}) · Only due outflows go to Cashflow`
+                        ? `Due dates: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} → ${formatShortDueDate(chargeSchedulePreview.items[chargeSchedulePreview.items.length - 1].dueDate)} (${formatCardDueScheduleLabel(card, '')}) · Only due outflows go to Cashflow`
                         : `Cashflow due date: ${formatShortDueDate(chargeSchedulePreview.items[0].dueDate)} · Happening date excluded from Cashflow`}
                   </p>
                 </div>
@@ -1185,6 +1255,7 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
                         key={bank.id}
                         type="button"
                         onClick={() => {
+                          recordRecentUse('app', bank.id);
                           setPaymentSourceBankId(bank.id);
                           setFormError(null);
                         }}

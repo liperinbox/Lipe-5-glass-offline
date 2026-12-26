@@ -51,6 +51,7 @@ import {
 } from '../utils/cardManagement';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import { AppAccountModal } from './AppAccountModal';
 import { CategoryModal } from './CategoryModal';
 import {
@@ -198,7 +199,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setDescriptionRailOpen(false);
       return;
     }
-    const realtimeToday = getTodayDateKey();
+    const activeToday =
+      defaultTodayKey && isValidDateKey(defaultTodayKey)
+        ? defaultTodayKey
+        : getTodayDateKey();
     if (editingTx) {
       setEntryMode('single');
       setDate(editingTx.date);
@@ -256,7 +260,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setLastAutoDesc(null);
     } else {
       const resolvedInitialDate =
-        initialDate && isValidDateKey(initialDate) ? initialDate : realtimeToday;
+        initialDate && isValidDateKey(initialDate) ? initialDate : activeToday;
       const { year: defYear, month: defMonth } = parseMonthKey(resolvedInitialDate.slice(0, 7));
       setEntryMode('single');
       setDate(resolvedInitialDate);
@@ -400,19 +404,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const effectiveTodayKey = defaultTodayKey || getTodayDateKey();
 
-  const savingsApps = useMemo(
+  const rawSavingsApps = useMemo(
     () => apps.filter((a) => a.kind === 'savings'),
     [apps]
   );
+  const savingsApps = useSortedByRecentUse(rawSavingsApps, 'app');
 
-  const debtApps = useMemo(
+  const rawDebtApps = useMemo(
     () => apps.filter((a) => a.kind === 'debt'),
     [apps]
   );
+  const debtApps = useSortedByRecentUse(rawDebtApps, 'app');
+
+  const sortedCards = useSortedByRecentUse(cards, 'card');
 
   const creditCards = useMemo(
-    () => cards.filter((c) => c.kind === 'credit'),
-    [cards]
+    () => sortedCards.filter((c) => c.kind === 'credit'),
+    [sortedCards]
   );
 
   const selectedCard = useMemo(() => {
@@ -532,7 +540,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleAddDate = () => {
     setDates((prev) => {
-      const fallback = getTodayDateKey();
+      const fallback = effectiveTodayKey;
       const lastValid = [...prev].reverse().find((d) => isValidDateKey(d.trim()))?.trim();
       return [...prev, lastValid || fallback];
     });
@@ -967,49 +975,57 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 : 'New Transaction'}
           </h2>
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Standalone Lavender Loan Switch */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isLoan}
-              aria-label="Toggle Loan mode"
-              title={isLoan ? 'Loan mode active — click to switch off' : 'Switch to Loan mode'}
-              onClick={() => {
-                setIsLoan((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    setEntryMode('single');
-                    const isValidLoanSelection =
-                      (isAdmin &&
-                        paymentMethodValue.startsWith('card:') &&
-                        creditCards.some((c) => c.id === paymentMethodValue.slice(5))) ||
-                      (paymentMethodValue.startsWith('app:') &&
-                        debtApps.some((a) => a.id === paymentMethodValue.slice(4)));
-                    if (!isValidLoanSelection) {
-                      setPaymentMethodValue('');
+            {/* Standalone Lavender Loan Switch (hidden when adding a new transaction) */}
+            {Boolean(editingTx?.isLoan) && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isLoan}
+                aria-label="Toggle Loan mode"
+                title={isLoan ? 'Loan mode active — click to switch off' : 'Switch to Loan mode'}
+                onClick={() => {
+                  setIsLoan((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setEntryMode('single');
+                      const pickedCard =
+                        isAdmin && paymentMethodValue.startsWith('card:')
+                          ? creditCards.find((c) => c.id === paymentMethodValue.slice(5))
+                          : undefined;
+                      const isValidLoanSelection =
+                        Boolean(pickedCard) ||
+                        (paymentMethodValue.startsWith('app:') &&
+                          debtApps.some((a) => a.id === paymentMethodValue.slice(4)));
+                      if (!isValidLoanSelection) {
+                        setPaymentMethodValue('');
+                      } else if (pickedCard?.creditUsageMode === 'credit') {
+                        setLoanMode('credit');
+                      } else if (pickedCard?.creditUsageMode === 'cash_loan') {
+                        setLoanMode('cash');
+                      }
                     }
-                  }
-                  return next;
-                });
-                setError(null);
-              }}
-              className="group min-h-[36px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none mr-1"
-            >
-              <span
-                aria-hidden="true"
-                className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-all duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#c084fc]/60 group-focus-visible:ring-offset-2 ${
-                  isLoan
-                    ? 'bg-[#c084fc] border-[#c084fc] shadow-[0_0_12px_rgba(192,132,252,0.45)]'
-                    : 'bg-[#f3e8ff] border-[#e9d5ff]'
-                }`}
+                    return next;
+                  });
+                  setError(null);
+                }}
+                className="group min-h-[36px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none mr-1"
               >
                 <span
-                  className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                    isLoan ? 'translate-x-[21px]' : 'translate-x-[2px]'
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-all duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#c084fc]/60 group-focus-visible:ring-offset-2 ${
+                    isLoan
+                      ? 'bg-[#c084fc] border-[#c084fc] shadow-[0_0_12px_rgba(192,132,252,0.45)]'
+                      : 'bg-[#f3e8ff] border-[#e9d5ff]'
                   }`}
-                />
-              </span>
-            </button>
+                >
+                  <span
+                    className={`inline-block h-4.5 w-4.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                      isLoan ? 'translate-x-[21px]' : 'translate-x-[2px]'
+                    }`}
+                  />
+                </span>
+              </button>
+            )}
             {!editingTx && (
               <button
                 type="button"
@@ -1101,44 +1117,78 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {/* Cash Loan vs Credit Toggle */}
-                  <div
-                    role="group"
-                    aria-label="Loan Mode"
-                    className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={loanMode === 'cash'}
-                      onClick={() => {
-                        setLoanMode('cash');
-                        setError(null);
-                      }}
-                      className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        loanMode === 'cash'
-                          ? 'bg-[#fae6ff] text-[#7e22ce] border border-[#d89ce8] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Cash Loan
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={loanMode === 'credit'}
-                      onClick={() => {
-                        setLoanMode('credit');
-                        setError(null);
-                      }}
-                      className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        loanMode === 'credit'
-                          ? 'bg-slate-700 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Credit
-                    </button>
-                  </div>
+                <div className="space-y-1.5">
+                  {/* Cash Loan vs Credit Toggle (auto-locked when selected card specifies Credit or Cash Loan only) */}
+                  {(() => {
+                    const cardForcedMode =
+                      selectedCard?.kind === 'credit' &&
+                      selectedCard.creditUsageMode &&
+                      selectedCard.creditUsageMode !== 'both'
+                        ? selectedCard.creditUsageMode
+                        : null;
+                    const cashDisabled = cardForcedMode === 'credit';
+                    const creditDisabled = cardForcedMode === 'cash_loan';
+
+                    return (
+                      <>
+                        <div
+                          role="group"
+                          aria-label="Loan Mode"
+                          className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200"
+                        >
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={loanMode === 'cash'}
+                            disabled={cashDisabled}
+                            onClick={() => {
+                              if (cashDisabled) return;
+                              setLoanMode('cash');
+                              setError(null);
+                            }}
+                            className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
+                              cashDisabled
+                                ? 'opacity-40 cursor-not-allowed text-slate-400'
+                                : loanMode === 'cash'
+                                  ? 'bg-[#fae6ff] text-[#7e22ce] border border-[#d89ce8] shadow-xs cursor-pointer'
+                                  : 'text-slate-600 hover:text-slate-900 cursor-pointer'
+                            }`}
+                          >
+                            Cash Loan
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={loanMode === 'credit'}
+                            disabled={creditDisabled}
+                            onClick={() => {
+                              if (creditDisabled) return;
+                              setLoanMode('credit');
+                              setError(null);
+                            }}
+                            className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
+                              creditDisabled
+                                ? 'opacity-40 cursor-not-allowed text-slate-400'
+                                : loanMode === 'credit'
+                                  ? 'bg-slate-700 text-white shadow-xs cursor-pointer'
+                                  : 'text-slate-600 hover:text-slate-900 cursor-pointer'
+                            }`}
+                          >
+                            Credit
+                          </button>
+                        </div>
+                        {cardForcedMode && selectedCard && (
+                          <p className="text-[11px] text-slate-500 px-0.5">
+                            Auto-set to{' '}
+                            <strong className="font-semibold text-slate-700">
+                              {cardForcedMode === 'cash_loan' ? 'Cash Loan' : 'Credit'}
+                            </strong>{' '}
+                            by {selectedCard.name}.
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1460,7 +1510,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     id="tx-payment-method"
                     value={paymentMethodValue}
                     onChange={(e) => {
-                      setPaymentMethodValue(e.target.value);
+                      const nextVal = e.target.value;
+                      setPaymentMethodValue(nextVal);
+                      if (nextVal.startsWith('card:')) {
+                        recordRecentUse('card', nextVal.slice(5));
+                      } else if (nextVal.startsWith('app:')) {
+                        recordRecentUse('app', nextVal.slice(4));
+                      }
+                      if (isLoan && nextVal.startsWith('card:')) {
+                        const pickedCard = creditCards.find(
+                          (c) => c.id === nextVal.slice(5)
+                        );
+                        if (pickedCard?.creditUsageMode === 'credit') {
+                          setLoanMode('credit');
+                        } else if (pickedCard?.creditUsageMode === 'cash_loan') {
+                          setLoanMode('cash');
+                        }
+                      }
                       setError(null);
                     }}
                     className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-medium text-gray-700 focus:outline-none focus:border-[#31b5ff] cursor-pointer"
@@ -1498,9 +1564,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </>
                     ) : (
                       <>
-                        {isAdmin && cards.length > 0 && (
+                        {isAdmin && sortedCards.length > 0 && (
                           <optgroup label="Credit & Debit Cards">
-                            {cards.map((card) => (
+                            {sortedCards.map((card) => (
                               <option key={card.id} value={`card:${card.id}`}>
                                 {cardDisplayMap.get(card.id) ?? card.name}
                               </option>

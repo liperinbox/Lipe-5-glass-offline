@@ -2,14 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
-  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CreditCard,
   Edit2,
-  Maximize2,
   Minimize2,
   Package,
   Plus,
@@ -18,7 +16,6 @@ import {
   Store,
   Trash2,
   TrendingUp,
-  Truck,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -36,13 +33,18 @@ import {
 import {
   MiniCardArtwork,
   computeRealTimeCreditCardAvailable,
-  formatOrdinalDay,
 } from '../utils/cardManagement';
+import {
+  evaluateCreditCardForTransaction,
+  formatCardInterestLabel,
+  rankBusinessFundingSources,
+} from '../utils/businessCardRanking';
 import { formatPeso, parseNumericInput } from '../utils/currency';
 import { isValidDateKey } from '../utils/date';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import {
   computeSellBatchMetrics,
   computeSellBusinessMetrics,
@@ -51,7 +53,6 @@ import {
 import {
   SELL_ITEM_LOGO_OPTIONS,
   SellItemLogoBadge,
-  getSellItemLogoOption,
 } from '../utils/sellItemLogos';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FriendModal } from './FriendModal';
@@ -378,31 +379,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     setPendingDeleteSale(null);
   };
 
-  // Real-time Available Credit per credit card (excluding current batch when editing)
-  const cardOptions = useMemo(() => {
-    const filteredTxs = editingBatchId
-      ? transactions.filter((t) => t.sellBatchId !== editingBatchId)
-      : transactions;
-    const filteredFinTxs = editingBatchId
-      ? financeTransactions.filter((ft) => ft.sellBatchId !== editingBatchId)
-      : financeTransactions;
-
-    return creditCards.map((card) => {
-      const rt = computeRealTimeCreditCardAvailable(
-        card,
-        filteredTxs,
-        filteredFinTxs,
-        todayKey,
-        hiddenIds
-      );
-      return {
-        card,
-        creditLimit: rt.creditLimit,
-        availableCredit: rt.availableCredit,
-        dueLabel: card.dueDay ? `Due ${formatOrdinalDay(card.dueDay)}` : 'Due 20th',
-      };
-    });
-  }, [creditCards, transactions, financeTransactions, todayKey, hiddenIds, editingBatchId]);
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
 
   const nextBatchNumber = useMemo(() => {
     if (business.batches.length === 0) return 1;
@@ -452,11 +429,84 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     };
   }, [draftItems, shippingFeeStr]);
 
+  // Real-time Available Credit per credit card, ordered best-card-first
+  // based on statement date, farthest due date, and lowest interest
+  const cardOptions = useMemo(() => {
+    const filteredTxs = editingBatchId
+      ? transactions.filter((t) => t.sellBatchId !== editingBatchId)
+      : transactions;
+    const filteredFinTxs = editingBatchId
+      ? financeTransactions.filter((ft) => ft.sellBatchId !== editingBatchId)
+      : financeTransactions;
+    const txDate = isValidDateKey(purchaseDate) ? purchaseDate : todayKey;
+
+    const evaluated = creditCards.map((card) => {
+      const rt = computeRealTimeCreditCardAvailable(
+        card,
+        filteredTxs,
+        filteredFinTxs,
+        todayKey,
+        hiddenIds
+      );
+      const evalInfo = evaluateCreditCardForTransaction(
+        card,
+        txDate,
+        rt.availableCredit,
+        rt.creditLimit,
+        liveBuyTotals.totalCardCharge
+      );
+      return {
+        id: card.id,
+        name: card.name,
+        card,
+        creditLimit: rt.creditLimit,
+        availableCredit: rt.availableCredit,
+        ...evalInfo,
+      };
+    });
+
+    return rankBusinessFundingSources(evaluated);
+  }, [
+    creditCards,
+    transactions,
+    financeTransactions,
+    todayKey,
+    purchaseDate,
+    liveBuyTotals.totalCardCharge,
+    hiddenIds,
+    editingBatchId,
+  ]);
+
   const openNewBuyItemsModal = () => {
     setEditingBatchId(null);
     setPurchaseDate(todayKey);
     setShippingFeeStr('');
-    setSelectedCardId(creditCards[0]?.id ?? '');
+    const bestForToday = rankBusinessFundingSources(
+      creditCards.map((card) => {
+        const rt = computeRealTimeCreditCardAvailable(
+          card,
+          transactions,
+          financeTransactions,
+          todayKey,
+          hiddenIds
+        );
+        return {
+          id: card.id,
+          name: card.name,
+          card,
+          creditLimit: rt.creditLimit,
+          availableCredit: rt.availableCredit,
+          ...evaluateCreditCardForTransaction(
+            card,
+            todayKey,
+            rt.availableCredit,
+            rt.creditLimit,
+            0
+          ),
+        };
+      })
+    );
+    setSelectedCardId(bestForToday[0]?.card.id ?? '');
     setDraftItems([createEmptyDraftItem()]);
     setOpenLogoPickerItemId(null);
     setBuyFormError(null);
@@ -651,47 +701,34 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
           }
         }}
         aria-label={`Expand ${business.name} sell business`}
-        className="w-full rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/80 transition-colors group"
+        className="w-full rounded-[22px] lg-sheet lg-refract-edge px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/80 transition-colors"
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
-            <Store className="w-5 h-5" strokeWidth={2} />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+            <Store className="w-4 h-4" strokeWidth={2} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 truncate">
-                {business.name}
-              </h2>
-              <span className="text-[11px] font-semibold text-[#A16207]">· Sell</span>
-            </div>
-            <p className="text-xs text-slate-500 truncate">
-              {summary.batchCount} {summary.batchCount === 1 ? 'batch' : 'batches'} ·{' '}
-              {summary.itemCount} {summary.itemCount === 1 ? 'item' : 'items'}
-              {summary.totalUnits > 0 ? ` (${summary.totalUnits} pcs)` : ''}
+            <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
+              {business.name}
+            </h2>
+            <p className="text-[11px] text-slate-500 truncate tabular-nums">
+              {totalAvailableUnits} avail · {summary.batchCount}{' '}
+              {summary.batchCount === 1 ? 'batch' : 'batches'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-          <div className="text-right">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-              Future Profit
-            </p>
-            <p
-              className={`font-mono tabular-nums text-sm sm:text-base font-bold ${
-                summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-              }`}
-            >
-              {formatSignedPeso(summary.totalFutureProfit)}
-            </p>
-          </div>
-
-          <span
-            title="Expand business sheet"
-            className="w-9 h-9 rounded-xl bg-white/75 border border-slate-200/80 text-slate-500 group-hover:text-slate-900 flex items-center justify-center shrink-0 transition-colors"
+        <div className="text-right shrink-0">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+            Profit
+          </p>
+          <p
+            className={`font-mono tabular-nums text-sm font-bold ${
+              summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+            }`}
           >
-            <Maximize2 className="w-4 h-4" />
-          </span>
+            {formatSignedPeso(summary.totalFutureProfit)}
+          </p>
         </div>
       </div>
     );
@@ -699,31 +736,31 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
 
   return (
     <>
-      <div className="rounded-[28px] lg-sheet lg-refract-edge overflow-hidden">
-        {/* Header */}
-        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-white/65 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
-              <Store className="w-5 h-5" strokeWidth={2} />
+      <div className="rounded-[24px] lg-sheet lg-refract-edge overflow-hidden">
+        {/* Compact Header */}
+        <div className="px-4 py-3 border-b border-white/65 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+              <Store className="w-4 h-4" strokeWidth={2} />
             </div>
 
             <div className="min-w-0 flex-1">
               {isRenaming ? (
-                <form onSubmit={handleCommitRename} className="flex items-center gap-2 flex-wrap">
+                <form onSubmit={handleCommitRename} className="flex items-center gap-1.5 flex-wrap">
                   <input
                     type="text"
                     value={renameDraft}
                     onChange={(e) => setRenameDraft(e.target.value)}
                     autoFocus
                     maxLength={120}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                   />
                   <button
                     type="submit"
-                    className="w-8 h-8 rounded-xl bg-[#31b5ff] text-white flex items-center justify-center cursor-pointer"
+                    className="w-7 h-7 rounded-lg bg-[#31b5ff] text-white flex items-center justify-center cursor-pointer"
                     aria-label="Save business name"
                   >
-                    <Check className="w-4 h-4" />
+                    <Check className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
@@ -731,20 +768,17 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                       setRenameDraft(business.name);
                       setIsRenaming(false);
                     }}
-                    className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer"
+                    className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer"
                     aria-label="Cancel rename"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </form>
               ) : (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
                     {business.name}
                   </h2>
-                  <span className="text-[11px] font-semibold tracking-tight text-[#A16207]">
-                    · Sell Business
-                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -753,36 +787,32 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     }}
                     aria-label={`Rename ${business.name}`}
                     title="Rename business"
-                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                   >
-                    <Edit2 className="w-3.5 h-3.5" />
+                    <Edit2 className="w-3 h-3" />
                   </button>
                 </div>
               )}
-
-              <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
-                Credit-funded inventory batches reflected as Credit charges on Finance &amp; Cashflow.
-              </p>
             </div>
           </div>
 
-          {/* Header Controls: Minimize & Delete */}
-          <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
+          {/* Compact Header Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setSelectedRecordBatchId(null);
                 setRecordsModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-700 text-xs font-semibold cursor-pointer transition-colors"
+              aria-label="Transaction Records"
+              title={
+                summary.batchCount > 0
+                  ? `Transaction Records (${summary.batchCount})`
+                  : 'Transaction Records'
+              }
+              className="w-8 h-8 rounded-lg bg-white/80 hover:bg-white border border-slate-200/90 text-[#0284C7] hover:text-[#0369A1] flex items-center justify-center cursor-pointer transition-colors"
             >
-              <Receipt className="w-3.5 h-3.5 text-[#0284C7]" />
-              <span>Transaction Records</span>
-              {summary.batchCount > 0 && (
-                <span className="font-mono tabular-nums text-[11px] text-slate-500">
-                  ({summary.batchCount})
-                </span>
-              )}
+              <Receipt className="w-3.5 h-3.5" />
             </button>
 
             <button
@@ -790,9 +820,9 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               onClick={onToggleMinimize}
               title="Minimize business sheet"
               aria-label={`Minimize ${business.name}`}
-              className="w-10 h-10 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-lg bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
             >
-              <Minimize2 className="w-4 h-4" />
+              <Minimize2 className="w-3.5 h-3.5" />
             </button>
 
             <button
@@ -800,80 +830,72 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               onClick={() => setConfirmDeleteBusinessOpen(true)}
               title="Delete business"
               aria-label={`Delete ${business.name}`}
-              className="w-10 h-10 rounded-xl bg-white/80 hover:bg-rose-50 border border-slate-200/90 text-slate-400 hover:text-[#ff0000] flex items-center justify-center cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-lg bg-white/80 hover:bg-rose-50 border border-slate-200/90 text-slate-400 hover:text-[#ff0000] flex items-center justify-center cursor-pointer transition-colors"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* KPI Strip with Combined Total Future Profit */}
+        {/* Compact 4-Metric KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 border-b border-slate-200/80 bg-slate-50/50">
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Total Future Profit
+          <div className="px-3.5 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+              Profit
             </p>
             <p
-              className={`mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold ${
+              className={`mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold ${
                 summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
               }`}
             >
               {formatSignedPeso(summary.totalFutureProfit)}
             </p>
-            {summary.totalShippingFees > 0 && (
-              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                After {formatPeso(summary.totalShippingFees)} shipping
-              </p>
-            )}
           </div>
 
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Total Capital
+          <div className="px-3.5 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+              Capital
             </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-slate-900">
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900">
               {formatPeso(summary.totalCapitalCost)}
             </p>
-            <p className="text-[11px] text-slate-500">Retail + shipping</p>
           </div>
 
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Est. Selling Value
+          <div className="px-3.5 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+              Est. Value
             </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-[#0284C7]">
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-[#0284C7]">
               {formatPeso(summary.totalFutureRevenue)}
             </p>
-            <p className="text-[11px] text-slate-500">All items combined</p>
           </div>
 
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Inventory
+          <div className="px-3.5 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+              Stock
             </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-slate-900">
-              {totalAvailableUnits}{' '}
-              <span className="text-xs font-sans font-medium text-slate-400">
-                {sales.length > 0 ? `/ ${summary.totalUnits} avail` : summary.totalUnits === 1 ? 'pc' : 'pcs'} ·{' '}
-                {summary.batchCount} {summary.batchCount === 1 ? 'batch' : 'batches'}
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900">
+              {totalAvailableUnits}
+              <span className="text-[11px] font-sans font-medium text-slate-400 ml-1">
+                {sales.length > 0 ? `/ ${summary.totalUnits}` : 'pcs'}
               </span>
             </p>
           </div>
         </div>
 
-        {/* Icon-Only Quick Apps Area (Inventory, Sell Now, & Sales when a sale exists) */}
-        <div className="px-5 sm:px-6 py-4 sm:py-5">
-          <div className="flex items-start gap-5 flex-wrap">
+        {/* Compact Quick Apps Row */}
+        <div className="px-4 py-3">
+          <div className="flex items-start gap-4 flex-wrap">
             <button
               type="button"
               onClick={() => setInventoryModalOpen(true)}
               aria-label={`Open ${business.name} Inventory`}
-              className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
+              className="group flex flex-col items-center gap-1 cursor-pointer focus-visible:outline-none"
             >
-              <span className="w-14 h-14 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] shadow-[0_6px_16px_-6px_rgba(161,122,12,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
-                <Package className="w-6 h-6" strokeWidth={2} />
+              <span className="w-11 h-11 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                <Package className="w-5 h-5" strokeWidth={2} />
               </span>
-              <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+              <span className="text-[11px] font-semibold text-slate-700 group-hover:text-slate-900">
                 Inventory
               </span>
             </button>
@@ -881,13 +903,13 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
             <button
               type="button"
               onClick={openSellNowModal}
-              aria-label={`Open ${business.name} Sell Now POS`}
-              className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
+              aria-label={`Open ${business.name} Sell Now`}
+              className="group flex flex-col items-center gap-1 cursor-pointer focus-visible:outline-none"
             >
-              <span className="w-14 h-14 rounded-2xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] shadow-[0_6px_16px_-6px_rgba(22,163,74,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
-                <ShoppingCart className="w-6 h-6" strokeWidth={2} />
+              <span className="w-11 h-11 rounded-xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                <ShoppingCart className="w-5 h-5" strokeWidth={2} />
               </span>
-              <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+              <span className="text-[11px] font-semibold text-slate-700 group-hover:text-slate-900">
                 Sell Now
               </span>
             </button>
@@ -897,12 +919,12 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                 type="button"
                 onClick={() => setSalesModalOpen(true)}
                 aria-label={`Open ${business.name} Sales`}
-                className="group flex flex-col items-center gap-1.5 cursor-pointer focus-visible:outline-none"
+                className="group flex flex-col items-center gap-1 cursor-pointer focus-visible:outline-none"
               >
-                <span className="w-14 h-14 rounded-2xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] shadow-[0_6px_16px_-6px_rgba(2,132,199,0.22)] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
-                  <TrendingUp className="w-6 h-6" strokeWidth={2} />
+                <span className="w-11 h-11 rounded-xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] group-hover:scale-[1.04] group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/60 flex items-center justify-center transition-transform">
+                  <TrendingUp className="w-5 h-5" strokeWidth={2} />
                 </span>
-                <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+                <span className="text-[11px] font-semibold text-slate-700 group-hover:text-slate-900">
                   Sales
                 </span>
               </button>
@@ -934,18 +956,16 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               className="relative z-10 w-full max-w-3xl max-h-[88vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
             >
               {/* Sales Modal Header */}
-              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] flex items-center justify-center shrink-0">
-                    <TrendingUp className="w-5 h-5" strokeWidth={2} />
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#E0F4FF] border border-[#7DD3FC] text-[#0284C7] flex items-center justify-center shrink-0">
+                    <TrendingUp className="w-4 h-4" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
                       Sales
                     </h3>
-                    <p className="text-xs text-slate-500 truncate">
-                      {business.name} · Sold Items &amp; Profit Summary
-                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{business.name}</p>
                   </div>
                 </div>
 
@@ -953,20 +973,20 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                   type="button"
                   onClick={() => setSalesModalOpen(false)}
                   aria-label="Close Sales window"
-                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Sales Summary Header Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 divide-x divide-slate-200/80 bg-white/95 border-b border-slate-200/80 shrink-0">
-                <div className="px-4 sm:px-5 py-3.5">
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                    Total Profit
+                <div className="px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                    Profit
                   </p>
                   <p
-                    className={`mt-1 font-mono tabular-nums text-base sm:text-lg font-bold ${
+                    className={`mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold ${
                       salesSummary.totalSoldProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
                     }`}
                   >
@@ -974,47 +994,45 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                   </p>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3.5">
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                    Total Capital
+                <div className="px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                    Capital
                   </p>
-                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900">
+                  <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900">
                     {formatPeso(salesSummary.totalSoldCapital)}
                   </p>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3.5">
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                    Total Sales
+                <div className="px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                    Sales
                   </p>
-                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-[#0284C7]">
+                  <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-[#0284C7]">
                     {formatPeso(salesSummary.totalSalesRevenue)}
                   </p>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3.5">
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                    Items Sold
+                <div className="px-3.5 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                    Sold
                   </p>
-                  <p className="mt-1 font-mono tabular-nums text-base sm:text-lg font-bold text-slate-900">
-                    {salesSummary.totalItemsSold}{' '}
-                    <span className="text-xs font-sans font-medium text-slate-400">
-                      {salesSummary.totalItemsSold === 1 ? 'pc' : 'pcs'} · {salesSummary.salesCount}{' '}
-                      {salesSummary.salesCount === 1 ? 'sale' : 'sales'}
+                  <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900">
+                    {salesSummary.totalItemsSold}
+                    <span className="text-[11px] font-sans font-medium text-slate-400 ml-1">
+                      pcs
                     </span>
                   </p>
                 </div>
               </div>
 
               {/* Sold Items Transaction List */}
-              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+              <div className="flex-1 overflow-y-auto px-4 py-3.5">
                 {sortedSalesDesc.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-10 text-center space-y-2">
-                    <TrendingUp className="w-8 h-8 text-slate-300 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-700">No sales recorded yet</p>
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-7 text-center">
+                    <p className="text-xs font-semibold text-slate-600">No sales yet</p>
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-slate-200/85 bg-white overflow-hidden divide-y divide-slate-200/70">
+                  <div className="rounded-xl border border-slate-200/85 bg-white overflow-hidden divide-y divide-slate-200/70">
                     {sortedSalesDesc.map((sale) => {
                       const buyer = friendMap.get(sale.buyerFriendId);
                       const qty = Math.max(1, Math.round(Number(sale.quantity) || 1));
@@ -1024,42 +1042,32 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                       return (
                         <div
                           key={sale.id}
-                          className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             {buyer ? (
                               <FunnyHumanAvatar
                                 logoId={buyer.logoId}
-                                className="w-10 h-10 shrink-0"
+                                className="w-8 h-8 shrink-0"
                               />
                             ) : (
-                              <SellItemLogoBadge logoId={sale.itemLogoId} sizeClass="w-10 h-10" />
+                              <SellItemLogoBadge logoId={sale.itemLogoId} sizeClass="w-8 h-8" />
                             )}
 
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p className="text-sm font-bold text-slate-900 truncate">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                                   {buyer?.name ?? sale.buyerName}
                                 </p>
-                                <span className="text-[11px] font-medium text-slate-400">·</span>
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 truncate">
-                                  <SellItemLogoBadge
-                                    logoId={sale.itemLogoId}
-                                    sizeClass="w-5 h-5 rounded-md"
-                                    iconClass="w-3 h-3"
-                                  />
-                                  <span className="truncate">
-                                    {sale.itemName}
-                                    {qty > 1 ? ` ×${qty}` : ''}
-                                  </span>
+                                <span className="text-[11px] text-slate-400">·</span>
+                                <span className="text-xs font-medium text-slate-700 truncate">
+                                  {sale.itemName}
+                                  {qty > 1 ? ` ×${qty}` : ''}
                                 </span>
                               </div>
 
                               <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap font-mono tabular-nums">
-                                <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
                                 <span>{formatShortDueDate(sale.date)}</span>
-                                <span>·</span>
-                                <span>Capital {formatPeso(saleCapital)}</span>
                                 <span>·</span>
                                 <span
                                   className={
@@ -1068,19 +1076,16 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                       : 'text-[#ff0000] font-semibold'
                                   }
                                 >
-                                  Profit {formatSignedPeso(realizedProfit)}
+                                  {formatSignedPeso(realizedProfit)}
                                 </span>
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            <div className="text-right font-mono tabular-nums">
-                              <p className="text-sm sm:text-base font-bold text-slate-900">
-                                {formatPeso(sale.amount)}
-                              </p>
-                              <p className="text-[10px] text-slate-400">Sold</p>
-                            </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-slate-900">
+                              {formatPeso(sale.amount)}
+                            </span>
                             <button
                               type="button"
                               onClick={() => setPendingDeleteSale(sale)}
@@ -1088,7 +1093,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                 buyer?.name ?? sale.buyerName
                               }`}
                               title="Delete sale"
-                              className="w-8 h-8 rounded-lg text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
+                              className="w-7 h-7 rounded-lg text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1127,63 +1132,54 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               className="relative z-10 w-full max-w-3xl max-h-[88vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
             >
               {/* Inventory Modal Header */}
-              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
-                    <Package className="w-5 h-5" strokeWidth={2} />
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
                       Inventory
                     </h3>
-                    <p className="text-xs text-slate-500 truncate">
-                      {business.name} · Items to Sell
-                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{business.name}</p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={openNewBuyItemsModal}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-2 min-h-[40px] rounded-full lg-btn-primary text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[34px] rounded-full lg-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" strokeWidth={2.5} />
-                    Add items to sell
+                    <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                    Add items
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setInventoryModalOpen(false)}
                     aria-label="Close Inventory window"
-                    className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
               {/* Inventory Modal Body: All Saved Items List */}
-              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
+              <div className="flex-1 overflow-y-auto px-4 py-3.5">
                 {allItemsFlattened.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-10 text-center space-y-2.5">
-                    <div className="w-12 h-12 rounded-2xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] mx-auto flex items-center justify-center">
-                      <Package className="w-5 h-5" />
-                    </div>
-                    <p className="text-sm font-semibold text-slate-700">No items added yet</p>
-                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                      Click <strong>Add items to sell</strong> to record your first Buy Items batch
-                      using your available credit.
-                    </p>
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-8 text-center">
+                    <p className="text-xs font-semibold text-slate-600">No items yet</p>
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-slate-200/85 bg-white overflow-hidden">
+                  <div className="rounded-xl border border-slate-200/85 bg-white overflow-hidden">
                     {/* Desktop Header */}
-                    <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                    <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_64px_96px_96px_108px] gap-2.5 px-3.5 py-2 bg-slate-50/90 border-b border-slate-200/80 text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-400">
                       <span>Item</span>
                       <span className="text-right">Qty</span>
-                      <span className="text-right">Retail Price</span>
-                      <span className="text-right">Selling Price</span>
+                      <span className="text-right">Retail</span>
+                      <span className="text-right">Sell</span>
                       <span className="text-right">Profit</span>
                     </div>
 
@@ -1191,22 +1187,22 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                       {allItemsFlattened.map(({ item, batch, cardName, soldQty, availableQty, metrics }) => (
                         <div
                           key={`${batch.id}_${item.id}`}
-                          className={`px-4 py-3 hover:bg-slate-50/70 transition-colors ${
-                            availableQty === 0 ? 'opacity-65' : ''
+                          className={`px-3.5 py-2.5 hover:bg-slate-50/70 transition-colors ${
+                            availableQty === 0 ? 'opacity-60' : ''
                           }`}
                         >
                           {/* Desktop Row */}
-                          <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_72px_112px_112px_124px] gap-3 items-center">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <SellItemLogoBadge logoId={item.logoId} />
+                          <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_64px_96px_96px_108px] gap-2.5 items-center">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
                                     {item.name}
                                   </p>
                                   {availableQty === 0 && (
-                                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
-                                      Sold out
+                                    <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                      Sold
                                     </span>
                                   )}
                                 </div>
@@ -1216,76 +1212,49 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                     setSelectedRecordBatchId(batch.id);
                                     setRecordsModalOpen(true);
                                   }}
-                                  className="text-[11px] text-slate-500 hover:text-[#0284C7] transition-colors cursor-pointer truncate block text-left"
+                                  className="text-[11px] text-slate-400 hover:text-[#0284C7] transition-colors cursor-pointer truncate block text-left"
                                 >
-                                  Batch #{batch.batchNumber} ·{' '}
-                                  {formatShortDueDate(batch.purchaseDate)} · {cardName}
+                                  #{batch.batchNumber} · {formatShortDueDate(batch.purchaseDate)} · {cardName}
                                 </button>
                               </div>
                             </div>
 
-                            <div className="text-right font-mono tabular-nums">
-                              <p className="text-sm font-semibold text-slate-700">
-                                {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
-                              </p>
-                              {soldQty > 0 && (
-                                <p className="text-[10px] text-slate-400">
-                                  {availableQty > 0 ? 'avail' : 'sold'}
-                                </p>
-                              )}
+                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-700">
+                              {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
                             </div>
 
-                            <div className="text-right font-mono tabular-nums">
-                              <p className="text-sm font-semibold text-slate-800">
-                                {formatPeso(item.retailPrice)}
-                              </p>
-                              {item.quantity > 1 && (
-                                <p className="text-[10.5px] text-slate-400">
-                                  {formatPeso(metrics.retailTotal)} total
-                                </p>
-                              )}
+                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-800">
+                              {formatPeso(item.retailPrice)}
                             </div>
 
-                            <div className="text-right font-mono tabular-nums">
-                              <p className="text-sm font-semibold text-[#0284C7]">
-                                {formatPeso(item.sellingPrice)}
-                              </p>
-                              {item.quantity > 1 && (
-                                <p className="text-[10.5px] text-slate-400">
-                                  {formatPeso(metrics.sellingTotal)} total
-                                </p>
-                              )}
+                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-[#0284C7]">
+                              {formatPeso(item.sellingPrice)}
                             </div>
 
                             <div className="text-right font-mono tabular-nums">
                               <p
-                                className={`text-sm font-bold ${
+                                className={`text-xs sm:text-sm font-bold ${
                                   metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
                                 }`}
                               >
                                 {formatSignedPeso(metrics.profitTotal)}
                               </p>
-                              {item.quantity > 1 && (
-                                <p className="text-[10.5px] text-slate-400">
-                                  {formatSignedPeso(metrics.unitProfit)}/pc
-                                </p>
-                              )}
                             </div>
                           </div>
 
-                          {/* Mobile Card Row */}
-                          <div className="md:hidden space-y-2.5">
-                            <div className="flex items-start justify-between gap-2.5">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <SellItemLogoBadge logoId={item.logoId} sizeClass="w-9 h-9" />
+                          {/* Mobile Compact Row */}
+                          <div className="md:hidden space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
-                                    <p className="text-sm font-semibold text-slate-900 truncate">
+                                    <p className="text-xs font-semibold text-slate-900 truncate">
                                       {item.name}
                                     </p>
                                     {availableQty === 0 && (
-                                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
-                                        Sold out
+                                      <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                        Sold
                                       </span>
                                     )}
                                   </div>
@@ -1295,78 +1264,48 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                       setSelectedRecordBatchId(batch.id);
                                       setRecordsModalOpen(true);
                                     }}
-                                    className="text-[11px] text-slate-500 hover:text-[#0284C7] cursor-pointer text-left"
+                                    className="text-[10.5px] text-slate-400 hover:text-[#0284C7] cursor-pointer text-left"
                                   >
-                                    Batch #{batch.batchNumber} · {cardName}
+                                    #{batch.batchNumber} · {cardName}
                                   </button>
                                 </div>
                               </div>
 
-                              <div className="text-right shrink-0">
-                                <p
-                                  className={`font-mono tabular-nums text-sm font-bold ${
-                                    metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                                  }`}
-                                >
-                                  {formatSignedPeso(metrics.profitTotal)}
-                                </p>
-                                <p className="text-[10.5px] text-slate-400">Profit</p>
-                              </div>
+                              <p
+                                className={`font-mono tabular-nums text-xs font-bold shrink-0 ${
+                                  metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                }`}
+                              >
+                                {formatSignedPeso(metrics.profitTotal)}
+                              </p>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/90 px-3 py-2 text-xs">
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                  {soldQty > 0 ? 'Avail' : 'Qty'}
-                                </p>
-                                <p className="font-mono tabular-nums font-semibold text-slate-800">
-                                  {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                  Retail
-                                </p>
-                                <p className="font-mono tabular-nums font-semibold text-slate-800">
-                                  {formatPeso(item.retailPrice)}
-                                </p>
-                              </div>
-                              <div className="text-right">
-                                <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                  Selling
-                                </p>
-                                <p className="font-mono tabular-nums font-semibold text-[#0284C7]">
-                                  {formatPeso(item.sellingPrice)}
-                                </p>
-                              </div>
+                            <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
+                              <span className="text-slate-600">
+                                {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
+                              </span>
+                              <span className="text-slate-600">
+                                {formatPeso(item.retailPrice)} →{' '}
+                                <strong className="text-[#0284C7]">{formatPeso(item.sellingPrice)}</strong>
+                              </span>
                             </div>
                           </div>
                         </div>
                       ))}
                     </div>
 
-                    {/* Combined Total Future Profit Footer */}
-                    <div className="px-4 py-3 bg-[#FFFDF2] border-t border-[#F2DC86]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="text-xs text-slate-600 flex items-center gap-2 flex-wrap">
-                        <span>
-                          <strong>{summary.itemCount}</strong>{' '}
-                          {summary.itemCount === 1 ? 'item' : 'items'} ({summary.totalUnits} pcs)
-                          across <strong>{summary.batchCount}</strong>{' '}
-                          {summary.batchCount === 1 ? 'batch' : 'batches'}
-                        </span>
-                        {summary.totalShippingFees > 0 && (
-                          <span className="font-mono tabular-nums text-slate-500">
-                            · Shipping fees: −{formatPeso(summary.totalShippingFees)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 sm:justify-end">
-                        <span className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-500">
-                          Total Future Profit
+                    {/* Compact Footer */}
+                    <div className="px-3.5 py-2.5 bg-[#FFFDF2] border-t border-[#F2DC86]/80 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500 tabular-nums">
+                        {summary.totalUnits} pcs · {summary.batchCount}{' '}
+                        {summary.batchCount === 1 ? 'batch' : 'batches'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+                          Profit
                         </span>
                         <span
-                          className={`font-mono tabular-nums text-base font-bold ${
+                          className={`font-mono tabular-nums text-sm font-bold ${
                             summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
                           }`}
                         >
@@ -1405,28 +1344,23 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
             >
               {/* Modal Header */}
-              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-display text-lg font-bold text-slate-900">
-                      Buy Items
-                    </h3>
-                    <span className="text-xs font-mono font-bold text-[#A16207] bg-[#FFF6D1] border border-[#F2DC86] px-2 py-0.5 rounded-lg">
-                      Batch #{activeBatchNumber}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {business.name} · All items in this window are saved as 1 credit transaction.
-                  </p>
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="font-display text-base font-bold text-slate-900 truncate">
+                    Buy Items
+                  </h3>
+                  <span className="text-[11px] font-mono font-bold text-[#A16207] bg-[#FFF6D1] border border-[#F2DC86] px-2 py-0.5 rounded-md shrink-0">
+                    #{activeBatchNumber}
+                  </span>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setBuyModalOpen(false)}
                   aria-label="Close Buy Items window"
-                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
@@ -1435,15 +1369,12 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                 onSubmit={handleSaveBatch}
                 className="flex flex-col flex-1 min-h-0"
               >
-                <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+                <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5">
                   {/* Purchase Date + Shipping Fee */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          Purchase Date
-                        </span>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Date
                       </label>
                       <input
                         type="date"
@@ -1452,17 +1383,14 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           setPurchaseDate(e.target.value);
                           setBuyFormError(null);
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                         required
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Truck className="w-3.5 h-3.5 text-slate-400" />
-                          Shipping Fee (₱)
-                        </span>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Shipping (₱)
                       </label>
                       <input
                         type="text"
@@ -1473,125 +1401,146 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           setShippingFeeStr(e.target.value);
                           setBuyFormError(null);
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                       />
                     </div>
                   </div>
 
-                  {/* Select Credit Card (Available Credit — Reflected as Credit, NOT Cash Loan) */}
-                  <div className="space-y-2.5">
+                  {/* Select Credit Card */}
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          <span className="inline-flex items-center gap-1.5">
-                            <CreditCard className="w-3.5 h-3.5 text-[#0284C7]" />
-                            Credit Card to Use (Available Credit)
-                          </span>
-                        </label>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Reflects as a <strong>Credit</strong> purchase (not a cash loan) on Finance &amp; main Cashflow.
-                        </p>
-                      </div>
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Credit Card
+                      </label>
 
                       <button
                         type="button"
                         onClick={() => onOpenCardsModal(null)}
-                        className="text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer shrink-0"
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer shrink-0"
                       >
                         + Add card
                       </button>
                     </div>
 
                     {cardOptions.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2">
-                        <p className="text-xs text-slate-600">
-                          No credit cards found. Add a credit card first to fund this batch.
-                        </p>
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-3 text-center space-y-2">
+                        <p className="text-xs text-slate-500">No credit cards yet</p>
                         <button
                           type="button"
                           onClick={() => onOpenCardsModal(null)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          Add Credit Card
+                          Add Card
                         </button>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {cardOptions.map(({ card, availableCredit, dueLabel }) => {
-                          const isSelected = selectedCardId === card.id;
-                          const afterBalance = roundPeso(
-                            availableCredit - liveBuyTotals.totalCardCharge
-                          );
-                          const isOverLimit = liveBuyTotals.totalCardCharge > availableCredit;
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {cardOptions.map(
+                          ({
+                            card,
+                            availableCredit,
+                            dueDate,
+                            daysUntilDue,
+                            interestPct,
+                            isBest,
+                          }) => {
+                            const isSelected = selectedCardId === card.id;
+                            const afterBalance = roundPeso(
+                              availableCredit - liveBuyTotals.totalCardCharge
+                            );
+                            const isOverLimit = liveBuyTotals.totalCardCharge > availableCredit;
 
-                          return (
-                            <button
-                              key={card.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedCardId(card.id);
-                                setBuyFormError(null);
-                              }}
-                              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
-                                isSelected
-                                  ? 'bg-[#E0F4FF]/70 border-[#31b5ff] ring-2 ring-[#31b5ff]/25'
-                                  : 'bg-white border-slate-200 hover:border-slate-300'
-                              }`}
-                            >
-                              <MiniCardArtwork
-                                presetId={card.presetId}
-                                className="w-12 h-8 rounded-lg shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <p className="text-xs font-bold text-slate-900 truncate">
-                                    {card.name}
-                                  </p>
-                                  <span className="text-[10px] font-medium text-slate-400 shrink-0">
-                                    {dueLabel}
-                                  </span>
+                            return (
+                              <button
+                                key={card.id}
+                                type="button"
+                                onClick={() => {
+                                  recordRecentUse('card', card.id);
+                                  setSelectedCardId(card.id);
+                                  setBuyFormError(null);
+                                }}
+                                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#E0F4FF]/70 border-[#31b5ff] ring-2 ring-[#31b5ff]/25'
+                                    : 'bg-white border-slate-200 hover:border-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <MiniCardArtwork
+                                      presetId={card.presetId}
+                                      className="w-8 h-5 rounded-md shrink-0"
+                                    />
+                                    <p className="text-xs font-bold text-slate-900 truncate">
+                                      {card.name}
+                                    </p>
+                                    {isBest && (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                                        Best
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isSelected && (
+                                    <span className="w-4 h-4 rounded-full bg-[#31b5ff] text-white flex items-center justify-center shrink-0">
+                                      <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                                    </span>
+                                  )}
                                 </div>
-                                <p className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5">
-                                  Avail:{' '}
-                                  <span className="font-semibold text-slate-900">
-                                    {formatPeso(availableCredit)}
-                                  </span>
-                                </p>
-                                {liveBuyTotals.totalCardCharge > 0 && (
-                                  <p
-                                    className={`text-[10.5px] font-mono tabular-nums font-semibold ${
-                                      isOverLimit ? 'text-[#ff0000]' : 'text-[#0284C7]'
+
+                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] tabular-nums">
+                                  <span
+                                    className={`font-semibold ${
+                                      interestPct > 0 ? 'text-amber-700' : 'text-emerald-700'
                                     }`}
                                   >
-                                    After: {formatPeso(afterBalance)}
-                                  </p>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
+                                    {formatCardInterestLabel(interestPct)}
+                                  </span>
+                                  <span className="text-slate-600 font-medium truncate">
+                                    Due {formatShortDueDate(dueDate)}
+                                    {daysUntilDue > 0 ? ` (${daysUntilDue}d)` : ''}
+                                  </span>
+                                </div>
+
+                                <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                                  <span className="font-bold text-slate-800">
+                                    {formatPeso(availableCredit)}
+                                  </span>
+                                  {liveBuyTotals.totalCardCharge > 0 && (
+                                    <span
+                                      className={`font-semibold ${
+                                        isOverLimit ? 'text-[#ff0000]' : 'text-[#0284C7]'
+                                      }`}
+                                    >
+                                      → {formatPeso(afterBalance)}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          }
+                        )}
                       </div>
                     )}
                   </div>
 
                   {/* Items List */}
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-700">
-                        Items in Batch #{activeBatchNumber} ({draftItems.length})
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Items ({draftItems.length})
                       </label>
                       <button
                         type="button"
                         onClick={handleAddDraftItem}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E0F4FF] text-[#0284C7] hover:bg-[#CBEBFF] text-xs font-semibold cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E0F4FF] text-[#0284C7] hover:bg-[#CBEBFF] text-[11px] font-semibold cursor-pointer transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add another item
+                        <Plus className="w-3 h-3" />
+                        Add item
                       </button>
                     </div>
 
-                    <div className="space-y-3">
+                    <div className="space-y-2">
                       {draftItems.map((item, idx) => {
                         const qty = Math.max(1, Math.floor(Number(item.quantityStr) || 1));
                         const retail = parseNumericInput(item.retailPriceStr);
@@ -1600,25 +1549,24 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                         const validSelling = Number.isFinite(selling) && selling > 0 ? selling : 0;
                         const itemProfit = roundPeso((validSelling - validRetail) * qty);
                         const isLogoPickerOpen = openLogoPickerItemId === item.id;
-                        const logoOpt = getSellItemLogoOption(item.logoId);
 
                         return (
                           <div
                             key={item.id}
-                            className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3"
+                            className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-slate-400">
-                                Item #{idx + 1}
+                              <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-400">
+                                #{idx + 1}
                               </span>
-                              <div className="flex items-center gap-3">
+                              <div className="flex items-center gap-2">
                                 {(validRetail > 0 || validSelling > 0) && (
                                   <span
-                                    className={`text-xs font-mono tabular-nums font-bold ${
+                                    className={`text-[11px] font-mono tabular-nums font-bold ${
                                       itemProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
                                     }`}
                                   >
-                                    Profit: {formatSignedPeso(itemProfit)}
+                                    {formatSignedPeso(itemProfit)}
                                   </span>
                                 )}
                                 {draftItems.length > 1 && (
@@ -1626,7 +1574,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                     type="button"
                                     onClick={() => handleRemoveDraftItem(item.id)}
                                     aria-label={`Remove item ${idx + 1}`}
-                                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
+                                    className="w-6 h-6 rounded-md text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1635,25 +1583,22 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                             </div>
 
                             {/* Logo Button + Item Name */}
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() =>
                                   setOpenLogoPickerItemId(isLogoPickerOpen ? null : item.id)
                                 }
-                                title="Select item logo"
-                                className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer shrink-0 transition-colors"
+                                title="Select item icon"
+                                className="inline-flex items-center gap-1 p-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer shrink-0 transition-colors"
                               >
                                 <SellItemLogoBadge
                                   logoId={item.logoId}
-                                  sizeClass="w-8 h-8"
-                                  iconClass="w-4 h-4"
+                                  sizeClass="w-7 h-7"
+                                  iconClass="w-3.5 h-3.5"
                                 />
-                                <span className="text-xs font-semibold text-slate-700 hidden sm:inline">
-                                  {logoOpt.label}
-                                </span>
                                 <ChevronDown
-                                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                                  className={`w-3 h-3 text-slate-400 transition-transform ${
                                     isLogoPickerOpen ? 'rotate-180' : ''
                                   }`}
                                 />
@@ -1661,13 +1606,13 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
 
                               <input
                                 type="text"
-                                placeholder="Item name (e.g., Dior Sauvage, iPhone Case)"
+                                placeholder="Item name"
                                 value={item.name}
                                 onChange={(e) =>
                                   handleUpdateDraftItem(item.id, { name: e.target.value })
                                 }
                                 maxLength={120}
-                                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-50/70 border border-slate-200 text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
                                 required
                               />
                             </div>
@@ -1682,7 +1627,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                   transition={{ duration: 0.16 }}
                                   className="overflow-hidden"
                                 >
-                                  <div className="pt-1 pb-1.5 grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                                  <div className="pt-1 pb-1 grid grid-cols-5 sm:grid-cols-7 gap-1">
                                     {SELL_ITEM_LOGO_OPTIONS.map((opt) => {
                                       const selected = item.logoId === opt.id;
                                       return (
@@ -1693,7 +1638,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                             handleUpdateDraftItem(item.id, { logoId: opt.id });
                                             setOpenLogoPickerItemId(null);
                                           }}
-                                          className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border text-center cursor-pointer transition-all ${
+                                          className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border text-center cursor-pointer transition-all ${
                                             selected
                                               ? 'border-[#31b5ff] bg-[#E0F4FF]/60 ring-1 ring-[#31b5ff]/40'
                                               : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -1701,10 +1646,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                         >
                                           <SellItemLogoBadge
                                             logoId={opt.id}
-                                            sizeClass="w-7 h-7"
-                                            iconClass="w-3.5 h-3.5"
+                                            sizeClass="w-6 h-6"
+                                            iconClass="w-3 h-3"
                                           />
-                                          <span className="text-[10px] font-semibold text-slate-600 truncate w-full">
+                                          <span className="text-[9.5px] font-semibold text-slate-600 truncate w-full">
                                             {opt.label}
                                           </span>
                                         </button>
@@ -1716,10 +1661,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                             </AnimatePresence>
 
                             {/* Qty, Retail Price, Selling Price */}
-                            <div className="grid grid-cols-3 gap-2.5">
+                            <div className="grid grid-cols-3 gap-2">
                               <div>
-                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                                  Quantity
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Qty
                                 </label>
                                 <input
                                   type="number"
@@ -1731,45 +1676,45 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                       quantityStr: e.target.value,
                                     })
                                   }
-                                  className="w-full px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-200 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
                                   required
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                                  Retail Price (₱)
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Retail (₱)
                                 </label>
                                 <input
                                   type="text"
                                   inputMode="decimal"
-                                  placeholder="0.00"
+                                  placeholder="0"
                                   value={item.retailPriceStr}
                                   onChange={(e) =>
                                     handleUpdateDraftItem(item.id, {
                                       retailPriceStr: e.target.value,
                                     })
                                   }
-                                  className="w-full px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-200 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
                                   required
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                                  Selling Price (₱)
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Sell (₱)
                                 </label>
                                 <input
                                   type="text"
                                   inputMode="decimal"
-                                  placeholder="0.00"
+                                  placeholder="0"
                                   value={item.sellingPriceStr}
                                   onChange={(e) =>
                                     handleUpdateDraftItem(item.id, {
                                       sellingPriceStr: e.target.value,
                                     })
                                   }
-                                  className="w-full px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-200 text-sm font-mono tabular-nums font-semibold text-[#0284C7] focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-[#0284C7] focus:bg-white focus:outline-none focus:border-[#31b5ff]"
                                   required
                                 />
                               </div>
@@ -1781,49 +1726,40 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                   </div>
 
                   {buyFormError && (
-                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-rose-700">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 flex items-center gap-2 text-xs font-medium text-rose-700">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{buyFormError}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Modal Footer: Live Totals + Save */}
-                <div className="px-5 sm:px-6 py-4 bg-white border-t border-slate-200/80 space-y-3 shrink-0">
+                {/* Compact Modal Footer */}
+                <div className="px-4 py-3 bg-white border-t border-slate-200/80 space-y-2.5 shrink-0">
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div>
-                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                        Card Charge
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Charge
                       </p>
-                      <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900">
+                      <p className="font-mono tabular-nums text-sm font-bold text-slate-900">
                         {formatPeso(liveBuyTotals.totalCardCharge)}
-                      </p>
-                      <p className="text-[10px] text-slate-400 font-mono tabular-nums">
-                        Items {formatPeso(liveBuyTotals.itemsRetailSubtotal)}
-                        {liveBuyTotals.shippingFee > 0
-                          ? ` + Ship ${formatPeso(liveBuyTotals.shippingFee)}`
-                          : ''}
                       </p>
                     </div>
 
                     <div>
-                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                        Est. Revenue
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Revenue
                       </p>
-                      <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-[#0284C7]">
+                      <p className="font-mono tabular-nums text-sm font-bold text-[#0284C7]">
                         {formatPeso(liveBuyTotals.totalSellingValue)}
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        {liveBuyTotals.totalUnits} {liveBuyTotals.totalUnits === 1 ? 'pc' : 'pcs'}
                       </p>
                     </div>
 
                     <div className="text-right">
-                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                        Batch Profit
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Profit
                       </p>
                       <p
-                        className={`font-mono tabular-nums text-sm sm:text-base font-bold ${
+                        className={`font-mono tabular-nums text-sm font-bold ${
                           liveBuyTotals.batchFutureProfit >= 0
                             ? 'text-[#16A34A]'
                             : 'text-[#ff0000]'
@@ -1834,22 +1770,20 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2.5">
+                  <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setBuyModalOpen(false)}
-                      className="px-4 min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-sm font-semibold cursor-pointer transition-colors"
+                      className="px-3.5 min-h-[36px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-xs font-semibold cursor-pointer transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={cardOptions.length === 0}
-                      className="px-6 min-h-[42px] rounded-full lg-btn-primary text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-5 min-h-[36px] rounded-full lg-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {editingBatch
-                        ? `Update Batch #${activeBatchNumber}`
-                        : `Save Batch #${activeBatchNumber}`}
+                      {editingBatch ? 'Update' : 'Save'}
                     </button>
                   </div>
                 </div>
@@ -1882,30 +1816,30 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               className="relative z-10 w-full max-w-2xl max-h-[88vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
             >
               {/* Modal Header */}
-              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
                   {selectedRecordBatch && (
                     <button
                       type="button"
                       onClick={() => setSelectedRecordBatchId(null)}
                       aria-label="Back to all batches"
-                      className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
+                      className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                   )}
                   <div className="min-w-0">
-                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
                       {selectedRecordBatch
-                        ? `Batch #${selectedRecordBatch.batchNumber} Items`
-                        : 'Transaction Records'}
+                        ? `Batch #${selectedRecordBatch.batchNumber}`
+                        : 'Records'}
                     </h3>
-                    <p className="text-xs text-slate-500 truncate">
+                    <p className="text-[11px] text-slate-500 truncate">
                       {selectedRecordBatch
-                        ? `${business.name} · ${formatShortDueDate(selectedRecordBatch.purchaseDate)} · ${
+                        ? `${formatShortDueDate(selectedRecordBatch.purchaseDate)} · ${
                             cardMap.get(selectedRecordBatch.cardId)?.name ?? 'Credit Card'
                           }`
-                        : `${business.name} · Click any batch row to view all items added in that transaction.`}
+                        : business.name}
                     </p>
                   </div>
                 </div>
@@ -1914,133 +1848,127 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                   type="button"
                   onClick={() => setRecordsModalOpen(false)}
                   aria-label="Close Transaction Records"
-                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Modal Content */}
-              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+              <div className="flex-1 overflow-y-auto px-4 py-3.5">
                 {selectedRecordBatch ? (
                   (() => {
                     const bm = computeSellBatchMetrics(selectedRecordBatch);
                     const batchCard = cardMap.get(selectedRecordBatch.cardId);
 
                     return (
-                      <div className="space-y-4">
+                      <div className="space-y-3">
                         {/* Batch Meta & Actions */}
-                        <div className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             {batchCard ? (
                               <MiniCardArtwork
                                 presetId={batchCard.presetId}
-                                className="w-12 h-8 rounded-lg shrink-0"
+                                className="w-10 h-6 rounded-md shrink-0"
                               />
                             ) : (
-                              <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
-                                <CreditCard className="w-5 h-5" />
+                              <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                                <CreditCard className="w-4 h-4" />
                               </div>
                             )}
                             <div className="min-w-0">
-                              <p className="text-sm font-bold text-slate-900 truncate">
-                                {batchCard?.name ?? 'Credit Card'} · Credit Charge
+                              <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                                {batchCard?.name ?? 'Credit Card'}
                               </p>
-                              <p className="text-xs text-slate-500 font-mono tabular-nums">
-                                Card Charge: <strong>{formatPeso(bm.totalCost)}</strong>
-                                {bm.shippingFee > 0
-                                  ? ` (incl. ${formatPeso(bm.shippingFee)} shipping)`
-                                  : ''}
+                              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                {formatPeso(bm.totalCost)}
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               onClick={() => openEditBatchModal(selectedRecordBatch)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-[#E0F4FF] text-slate-700 hover:text-[#0284C7] text-xs font-semibold cursor-pointer transition-colors"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-[#E0F4FF] text-slate-700 hover:text-[#0284C7] text-xs font-semibold cursor-pointer transition-colors"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
-                              Edit Batch
+                              <Edit2 className="w-3 h-3" />
+                              Edit
                             </button>
                             <button
                               type="button"
                               onClick={() => setPendingDeleteBatch(selectedRecordBatch)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-[#ff0000] text-xs font-semibold cursor-pointer transition-colors"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-[#ff0000] text-xs font-semibold cursor-pointer transition-colors"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3 h-3" />
                               Delete
                             </button>
                           </div>
                         </div>
 
                         {/* Items in Selected Batch */}
-                        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-200/70">
+                        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-200/70">
                           {selectedRecordBatch.items.map((item) => {
                             const im = computeSellItemMetrics(item);
                             return (
                               <div
                                 key={item.id}
-                                className="px-4 py-3 flex items-center justify-between gap-3"
+                                className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                               >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <SellItemLogoBadge logoId={item.logoId} />
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
                                   <div className="min-w-0">
-                                    <p className="text-sm font-semibold text-slate-900 truncate">
+                                    <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
                                       {item.name}
                                     </p>
-                                    <p className="text-xs text-slate-500 font-mono tabular-nums">
-                                      Qty ×{item.quantity} · Retail {formatPeso(item.retailPrice)} →
-                                      Sell {formatPeso(item.sellingPrice)}
+                                    <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                      ×{item.quantity} · {formatPeso(item.retailPrice)} →{' '}
+                                      {formatPeso(item.sellingPrice)}
                                     </p>
                                   </div>
                                 </div>
 
-                                <div className="text-right font-mono tabular-nums shrink-0">
-                                  <p
-                                    className={`text-sm font-bold ${
-                                      im.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                                    }`}
-                                  >
-                                    {formatSignedPeso(im.profitTotal)}
-                                  </p>
-                                  <p className="text-[10.5px] text-slate-400">
-                                    Cost {formatPeso(im.retailTotal)}
-                                  </p>
-                                </div>
+                                <p
+                                  className={`text-xs sm:text-sm font-mono tabular-nums font-bold shrink-0 ${
+                                    im.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                  }`}
+                                >
+                                  {formatSignedPeso(im.profitTotal)}
+                                </p>
                               </div>
                             );
                           })}
 
-                          {/* Batch Financial Summary */}
-                          <div className="px-4 py-3.5 bg-slate-50/90 space-y-1.5 text-xs">
+                          {/* Compact Summary */}
+                          <div className="px-3.5 py-2.5 bg-slate-50/90 space-y-1 text-xs">
                             <div className="flex items-center justify-between text-slate-600">
-                              <span>Items Retail Subtotal</span>
+                              <span>Items</span>
                               <span className="font-mono tabular-nums font-semibold">
                                 {formatPeso(bm.itemsRetailSubtotal)}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-slate-600">
-                              <span>Shipping Fee</span>
-                              <span className="font-mono tabular-nums font-semibold">
-                                {formatPeso(bm.shippingFee)}
-                              </span>
-                            </div>
+                            {bm.shippingFee > 0 && (
+                              <div className="flex items-center justify-between text-slate-600">
+                                <span>Shipping</span>
+                                <span className="font-mono tabular-nums font-semibold">
+                                  {formatPeso(bm.shippingFee)}
+                                </span>
+                              </div>
+                            )}
                             <div className="flex items-center justify-between text-slate-900 font-semibold pt-1 border-t border-slate-200/70">
-                              <span>Total Charged to Credit Card</span>
+                              <span>Total Cost</span>
                               <span className="font-mono tabular-nums">
                                 {formatPeso(bm.totalCost)}
                               </span>
                             </div>
                             <div className="flex items-center justify-between text-slate-700">
-                              <span>Total Selling Value</span>
+                              <span>Selling</span>
                               <span className="font-mono tabular-nums font-semibold text-[#0284C7]">
                                 {formatPeso(bm.totalSellingValue)}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-sm font-bold pt-1 border-t border-slate-200/70">
-                              <span className="text-slate-900">Batch Future Profit</span>
+                            <div className="flex items-center justify-between font-bold pt-1 border-t border-slate-200/70">
+                              <span className="text-slate-900">Profit</span>
                               <span
                                 className={`font-mono tabular-nums ${
                                   bm.netProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
@@ -2055,15 +1983,11 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     );
                   })()
                 ) : sortedBatchesDesc.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center space-y-2">
-                    <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-700">No batch records yet</p>
-                    <p className="text-xs text-slate-500">
-                      Add items to sell to create your first batch transaction.
-                    </p>
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center">
+                    <p className="text-xs font-semibold text-slate-600">No records yet</p>
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     {sortedBatchesDesc.map((batch) => {
                       const bm = computeSellBatchMetrics(batch);
                       const batchCard = cardMap.get(batch.cardId);
@@ -2073,47 +1997,39 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           key={batch.id}
                           type="button"
                           onClick={() => setSelectedRecordBatchId(batch.id)}
-                          className="w-full rounded-2xl bg-white border border-slate-200 hover:border-[#31b5ff] hover:bg-[#F4FBFF]/50 px-4 py-3.5 text-left transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                          className="w-full rounded-xl bg-white border border-slate-200 hover:border-[#31b5ff] hover:bg-[#F4FBFF]/50 px-3.5 py-2.5 text-left transition-all cursor-pointer flex items-center justify-between gap-2.5 group"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-xl bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-[#FFF6D1] border border-[#F2DC86] text-[#A16207] font-mono font-bold text-xs flex items-center justify-center shrink-0">
                               #{batch.batchNumber}
                             </div>
 
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p className="text-sm font-bold text-slate-900">
-                                  Batch #{batch.batchNumber}
-                                </p>
-                                <span className="text-xs text-slate-500">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs sm:text-sm font-bold text-slate-900">
                                   {formatShortDueDate(batch.purchaseDate)}
                                 </span>
                                 {batchCard && (
-                                  <span className="text-[11px] font-medium text-[#0284C7] bg-[#E0F4FF] px-2 py-0.5 rounded-md truncate max-w-[140px]">
+                                  <span className="text-[10.5px] font-medium text-[#0284C7] bg-[#E0F4FF] px-1.5 py-0.5 rounded truncate max-w-[130px]">
                                     {batchCard.name}
                                   </span>
                                 )}
                               </div>
 
-                              <p className="text-xs text-slate-500 mt-0.5 truncate">
-                                {bm.itemCount} {bm.itemCount === 1 ? 'item' : 'items'} ({bm.totalUnits}{' '}
-                                pcs) · Cost {formatPeso(bm.totalCost)}
-                                {bm.shippingFee > 0 ? ` · Ship ${formatPeso(bm.shippingFee)}` : ''}
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate tabular-nums">
+                                {bm.totalUnits} pcs · {formatPeso(bm.totalCost)}
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            <div className="text-right font-mono tabular-nums">
-                              <p
-                                className={`text-sm font-bold ${
-                                  bm.netProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                                }`}
-                              >
-                                {formatSignedPeso(bm.netProfit)}
-                              </p>
-                              <p className="text-[10.5px] text-slate-400">Profit</p>
-                            </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`font-mono tabular-nums text-xs sm:text-sm font-bold ${
+                                bm.netProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                              }`}
+                            >
+                              {formatSignedPeso(bm.netProfit)}
+                            </span>
                             <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0284C7] transition-colors" />
                           </div>
                         </button>
@@ -2149,19 +2065,17 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
               aria-label="Sell Now POS"
               className="relative z-10 w-full max-w-xl max-h-[90vh] flex flex-col rounded-[28px] bg-[#F8FAFC] border border-white/80 shadow-2xl overflow-hidden"
             >
-              {/* POS Header */}
-              <div className="px-5 sm:px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] flex items-center justify-center shrink-0">
-                    <ShoppingCart className="w-5 h-5" strokeWidth={2} />
+              {/* Compact POS Header */}
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#E6FAEE] border border-[#86EFAC] text-[#15803D] flex items-center justify-center shrink-0">
+                    <ShoppingCart className="w-4 h-4" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-display text-lg font-bold text-slate-900 truncate">
+                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
                       Sell Now
                     </h3>
-                    <p className="text-xs text-slate-500 truncate">
-                      {business.name} · Digital POS
-                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{business.name}</p>
                   </div>
                 </div>
 
@@ -2169,65 +2083,64 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                   type="button"
                   onClick={() => setSellModalOpen(false)}
                   aria-label="Close Sell Now window"
-                  className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* POS Form */}
+              {/* Compact POS Form */}
               <form onSubmit={handleAddSale} className="flex flex-col flex-1 min-h-0">
-                <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
-                  {/* 1. Select Buyer (Friend) + Add Buyer */}
-                  <div className="space-y-2.5">
+                <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5">
+                  {/* 1. Buyer */}
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-700">
-                        Select Buyer
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Buyer
                       </label>
                       <button
                         type="button"
                         onClick={() => setBuyerFriendModalOpen(true)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
                       >
-                        <UserPlus className="w-3.5 h-3.5" />
+                        <UserPlus className="w-3 h-3" />
                         Add Buyer
                       </button>
                     </div>
 
                     {friends.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2">
-                        <p className="text-xs text-slate-600">
-                          No buyers/friends yet. Add a buyer with an icon to continue.
-                        </p>
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-3 text-center space-y-2">
+                        <p className="text-xs text-slate-500">No buyers yet</p>
                         <button
                           type="button"
                           onClick={() => setBuyerFriendModalOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                           Add Buyer
                         </button>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {friends.map((friend) => {
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {sortedFriends.map((friend) => {
                           const isSelected = saleBuyerFriendId === friend.id;
                           return (
                             <button
                               key={friend.id}
                               type="button"
                               onClick={() => {
+                                recordRecentUse('friend', friend.id);
                                 setSaleBuyerFriendId(friend.id);
                                 setSaleFormError(null);
                               }}
-                              className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-xl border text-left transition-all cursor-pointer ${
                                 isSelected
                                   ? 'bg-[#E0F4FF]/80 border-[#31b5ff] ring-2 ring-[#31b5ff]/25 text-slate-900'
                                   : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700'
                               }`}
                             >
-                              <FunnyHumanAvatar logoId={friend.logoId} className="w-7 h-7 shrink-0" />
-                              <span className="text-xs font-semibold truncate max-w-[130px]">
+                              <FunnyHumanAvatar logoId={friend.logoId} className="w-6 h-6 shrink-0" />
+                              <span className="text-xs font-semibold truncate max-w-[120px]">
                                 {friend.name}
                               </span>
                             </button>
@@ -2237,37 +2150,34 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     )}
                   </div>
 
-                  {/* 2. Select Available Item from Inventory */}
-                  <div className="space-y-2.5">
+                  {/* 2. Available Item */}
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-700">
-                        Select Item from Inventory (Available Only)
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Item
                       </label>
                       <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {availableInventoryItems.length} available
+                        {availableInventoryItems.length} avail
                       </span>
                     </div>
 
                     {availableInventoryItems.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center space-y-2.5">
-                        <Package className="w-7 h-7 text-slate-300 mx-auto" />
-                        <p className="text-xs font-medium text-slate-600">
-                          No available items in Inventory.
-                        </p>
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2">
+                        <p className="text-xs font-medium text-slate-500">No available items</p>
                         <button
                           type="button"
                           onClick={() => {
                             setSellModalOpen(false);
                             openNewBuyItemsModal();
                           }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          Add items to sell
+                          Add items
                         </button>
                       </div>
                     ) : (
-                      <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
                         {availableInventoryItems.map((row) => {
                           const isSelected = saleInventoryKey === row.inventoryKey;
                           return (
@@ -2275,30 +2185,27 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                               key={row.inventoryKey}
                               type="button"
                               onClick={() => handleSelectSaleItem(row.inventoryKey)}
-                              className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                              className={`w-full px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
                                 isSelected
                                   ? 'bg-[#E6FAEE]/75 border-[#16A34A] ring-2 ring-[#16A34A]/20'
                                   : 'bg-white border-slate-200 hover:border-slate-300'
                               }`}
                             >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <SellItemLogoBadge logoId={row.item.logoId} sizeClass="w-9 h-9" />
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <SellItemLogoBadge logoId={row.item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-bold text-slate-900 truncate">
+                                  <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                                     {row.item.name}
                                   </p>
-                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                                    Batch #{row.batch.batchNumber} · {row.availableQty} left
+                                  <p className="text-[10.5px] text-slate-500 font-mono tabular-nums">
+                                    #{row.batch.batchNumber} · {row.availableQty} left
                                   </p>
                                 </div>
                               </div>
 
-                              <div className="text-right font-mono tabular-nums shrink-0">
-                                <p className="text-sm font-bold text-[#0284C7]">
-                                  {formatPeso(row.item.sellingPrice)}
-                                </p>
-                                <p className="text-[10px] text-slate-400">per pc</p>
-                              </div>
+                              <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-[#0284C7] shrink-0">
+                                {formatPeso(row.item.sellingPrice)}
+                              </span>
                             </button>
                           );
                         })}
@@ -2306,18 +2213,18 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     )}
                   </div>
 
-                  {/* 3. Quantity (if >1 available), Amount, and Transaction Date */}
+                  {/* 3. Qty, Amount, Date */}
                   <div
-                    className={`grid gap-3.5 ${
+                    className={`grid gap-2.5 ${
                       selectedSaleInventoryRow && selectedSaleInventoryRow.availableQty > 1
-                        ? 'grid-cols-1 sm:grid-cols-3'
-                        : 'grid-cols-1 sm:grid-cols-2'
+                        ? 'grid-cols-3'
+                        : 'grid-cols-2'
                     }`}
                   >
                     {selectedSaleInventoryRow && selectedSaleInventoryRow.availableQty > 1 && (
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Quantity (max {selectedSaleInventoryRow.availableQty})
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Qty (max {selectedSaleInventoryRow.availableQty})
                         </label>
                         <input
                           type="number"
@@ -2326,14 +2233,14 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           step={1}
                           value={saleQuantityStr}
                           onChange={(e) => handleChangeSaleQty(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                          className="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                           required
                         />
                       </div>
                     )}
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Amount (₱)
                       </label>
                       <input
@@ -2345,17 +2252,14 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           setSaleAmountStr(e.target.value);
                           setSaleFormError(null);
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono tabular-nums font-bold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        className="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                         required
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          Transaction Date
-                        </span>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Date
                       </label>
                       <input
                         type="date"
@@ -2364,27 +2268,27 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                           setSaleDate(e.target.value);
                           setSaleFormError(null);
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-900 focus:outline-none focus:border-[#31b5ff]"
+                        className="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:outline-none focus:border-[#31b5ff]"
                         required
                       />
                     </div>
                   </div>
 
                   {saleFormError && (
-                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-rose-700">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 flex items-center gap-2 text-xs font-medium text-rose-700">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{saleFormError}</span>
                     </div>
                   )}
                 </div>
 
-                {/* POS Footer */}
-                <div className="px-5 sm:px-6 py-4 bg-white border-t border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                {/* Compact POS Footer */}
+                <div className="px-4 py-3 bg-white border-t border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
                   <div className="min-w-0">
-                    <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                      Sale Total
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Total
                     </p>
-                    <p className="font-mono tabular-nums text-base sm:text-lg font-bold text-[#16A34A] truncate">
+                    <p className="font-mono tabular-nums text-base font-bold text-[#16A34A] truncate">
                       {formatPeso(
                         Number.isFinite(parseNumericInput(saleAmountStr)) &&
                           parseNumericInput(saleAmountStr) > 0
@@ -2394,18 +2298,18 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setSellModalOpen(false)}
-                      className="px-4 min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-sm font-semibold cursor-pointer transition-colors"
+                      className="px-3.5 min-h-[36px] rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-xs font-semibold cursor-pointer transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={availableInventoryItems.length === 0 || friends.length === 0}
-                      className="px-6 min-h-[42px] rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      className="px-5 min-h-[36px] rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
                       Add Sale
                     </button>

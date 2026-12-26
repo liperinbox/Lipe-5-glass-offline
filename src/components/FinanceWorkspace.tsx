@@ -47,6 +47,7 @@ import {
 import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import { AppAccountModal } from './AppAccountModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FinanceCreditCardView, FundedBankOption } from './FinanceCreditCardView';
@@ -206,7 +207,8 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
   const cardsCashflowSyncEnabled = state.cardsCashflowSyncEnabled !== false;
 
   const savingsBanks = useMemo(() => apps.filter((a) => a.kind === 'savings'), [apps]);
-  const creditCards = useMemo(() => cards.filter((c) => c.kind === 'credit'), [cards]);
+  const sortedCards = useSortedByRecentUse(cards, 'card');
+  const creditCards = useMemo(() => sortedCards.filter((c) => c.kind === 'credit'), [sortedCards]);
 
   // Resolve active Default savings bank: explicit selection -> first savings bank
   const defaultSavingsBank = useMemo(() => {
@@ -452,7 +454,8 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
 
       let currentManualSum = 0;
       let futureManualDelta = 0;
-      let defaultPairedCreditDelta = 0;
+      let defaultPairedCurrentDelta = 0;
+      let defaultPairedFutureDelta = 0;
       let hasFutureEntries = false;
       const history: UnifiedHistoryRow[] = [];
 
@@ -503,7 +506,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
           if (partner?.linkedCashflowTxId || partner?.cashLoanInflowTxId || ft.linkedCashflowTxId) {
             continue;
           }
-          defaultPairedCreditDelta = roundPeso(defaultPairedCreditDelta + ft.delta);
+          if (ft.date > todayKey) {
+            defaultPairedFutureDelta = roundPeso(defaultPairedFutureDelta + ft.delta);
+          } else {
+            defaultPairedCurrentDelta = roundPeso(defaultPairedCurrentDelta + ft.delta);
+          }
           history.push({
             id: ft.id,
             origin: 'legacy',
@@ -635,10 +642,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
       });
 
       const currentBalance = isDefault
-        ? roundPeso(currentOnHandBalance + defaultPairedCreditDelta)
+        ? roundPeso(currentOnHandBalance + defaultPairedCurrentDelta)
         : roundPeso(currentManualSum);
       const futureBalance = isDefault
-        ? roundPeso(futureSavingsBalance + defaultPairedCreditDelta)
+        ? roundPeso(
+            futureSavingsBalance + defaultPairedCurrentDelta + defaultPairedFutureDelta
+          )
         : roundPeso(currentManualSum + futureManualDelta);
 
       map.set(bank.id, {
@@ -2191,7 +2200,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                         </button>
                       </div>
                     ) : (() => {
-                      const deckEntries: DeckCardEntry[] = cards.map((card) => {
+                      const deckEntries: DeckCardEntry[] = sortedCards.map((card) => {
                         if (card.kind === 'debit') {
                           const linkedBank = debitLinkMap.cardToBank.get(card.id);
                           const linkedMetrics = linkedBank
@@ -2229,7 +2238,10 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                           entries={deckEntries}
                           activeIndex={activeDeckIndex}
                           onChangeIndex={setActiveDeckIndex}
-                          onOpenCard={(cardId) => handleSelectFocus({ kind: 'card', id: cardId })}
+                          onOpenCard={(cardId) => {
+                            recordRecentUse('card', cardId);
+                            handleSelectFocus({ kind: 'card', id: cardId });
+                          }}
                           sideBySideOnDesktop
                         />
                       );

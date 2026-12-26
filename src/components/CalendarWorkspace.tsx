@@ -36,6 +36,7 @@ import { getMonthName, isValidDateKey, MAX_YEAR, MIN_YEAR, parseMonthKey } from 
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { createTransactionId } from '../utils/parser';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface CalendarWorkspaceProps {
@@ -116,6 +117,9 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   const apps = state.apps ?? [];
   const categories = state.categories ?? [];
   const friends = state.friends ?? [];
+  const sortedApps = useSortedByRecentUse(apps, 'app');
+  const sortedCategories = useSortedByRecentUse(categories, 'category');
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
 
   const initialParts = parseMonthKey(todayKey.slice(0, 7));
   const [viewYear, setViewYear] = useState<number>(initialParts.year);
@@ -143,6 +147,13 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   useEffect(() => {
     setYearInputStr(String(viewYear));
   }, [viewYear]);
+
+  useEffect(() => {
+    const parts = parseMonthKey(todayKey.slice(0, 7));
+    setViewYear(parts.year);
+    setViewMonth(parts.month);
+    setSelectedDate(todayKey);
+  }, [todayKey]);
 
   useEffect(() => {
     if (!eventModalOpen) return;
@@ -1152,31 +1163,42 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                         <select
                           id="cal-event-tag"
                           value={evTagValue}
-                          onChange={(e) => setEvTagValue(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEvTagValue(val);
+                            const sep = val.indexOf(':');
+                            if (sep > 0) {
+                              const k = val.slice(0, sep);
+                              const id = val.slice(sep + 1);
+                              if (k === 'app' || k === 'category' || k === 'friend') {
+                                recordRecentUse(k, id);
+                              }
+                            }
+                          }}
                           className="w-full h-11 px-3 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-[#31b5ff]"
                         >
                           <option value="">No tag</option>
-                          {apps.length > 0 && (
+                          {sortedApps.length > 0 && (
                             <optgroup label="Apps">
-                              {apps.map((a) => (
+                              {sortedApps.map((a) => (
                                 <option key={a.id} value={`app:${a.id}`}>
                                   {a.name}
                                 </option>
                               ))}
                             </optgroup>
                           )}
-                          {categories.length > 0 && (
+                          {sortedCategories.length > 0 && (
                             <optgroup label="Categories">
-                              {categories.map((c) => (
+                              {sortedCategories.map((c) => (
                                 <option key={c.id} value={`category:${c.id}`}>
                                   {c.name}
                                 </option>
                               ))}
                             </optgroup>
                           )}
-                          {friends.length > 0 && (
+                          {sortedFriends.length > 0 && (
                             <optgroup label="Friends">
-                              {friends.map((f) => (
+                              {sortedFriends.map((f) => (
                                 <option key={f.id} value={`friend:${f.id}`}>
                                   {f.name}
                                 </option>

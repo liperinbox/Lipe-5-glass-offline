@@ -10,6 +10,7 @@ import { Transaction, UserApp, UserFriend } from '../types/ledger';
 import { formatPeso } from '../utils/currency';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 
 type FriendCashflowFilter = 'all' | 'borrowed' | 'due';
 
@@ -37,6 +38,8 @@ export const FriendsBorrowCashflow: React.FC<FriendsBorrowCashflowProps> = ({
   const [filter, setFilter] = useState<FriendCashflowFilter>('all');
   const [selectedFriendId, setSelectedFriendId] = useState<string>('all');
   const [expanded, setExpanded] = useState(false);
+
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
 
   const friendMap = useMemo(
     () => new Map(friends.map((f) => [f.id, f])),
@@ -175,15 +178,21 @@ export const FriendsBorrowCashflow: React.FC<FriendsBorrowCashflowProps> = ({
               })}
             </div>
 
-            {friends.length > 1 && (
+            {sortedFriends.length > 1 && (
               <select
                 aria-label="Filter by friend"
                 value={effectiveFriendId}
-                onChange={(e) => setSelectedFriendId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedFriendId(nextId);
+                  if (nextId !== 'all') {
+                    recordRecentUse('friend', nextId);
+                  }
+                }}
                 className="h-7 px-2 rounded-lg bg-white border border-slate-200/90 text-[11px] font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#31b5ff]/40 cursor-pointer max-w-[136px]"
               >
                 <option value="all">All Friends</option>
-                {friends.map((f) => (
+                {sortedFriends.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}
                   </option>

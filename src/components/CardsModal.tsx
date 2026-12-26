@@ -9,14 +9,21 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { LedgerState, UserApp, UserCard } from '../types/ledger';
+import {
+  CreditCardUsageMode,
+  LedgerState,
+  UserApp,
+  UserCard,
+} from '../types/ledger';
 import {
   CARD_PRESETS,
   CardPresetDefinition,
   buildMissingLinkedSavingsApp,
   computeCreditCardMetrics,
   computeDebitCardMetrics,
+  computeStatementDueDate,
   findMatchingAppForPreset,
+  formatCardDueScheduleLabel,
   formatOrdinalDay,
   getCardPreset,
 } from '../utils/cardManagement';
@@ -24,8 +31,9 @@ import { formatPeso, parseNumericInput } from '../utils/currency';
 import { getTodayDateKey, isValidDateKey } from '../utils/date';
 import { createTransactionId } from '../utils/parser';
 import { formatShortDueDate } from '../utils/paymentPriority';
+import { useSortedByRecentUse } from '../utils/recentUsage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
-import { RealisticCard3D } from './RealisticCard3D';
+import { CardsDeck3D, DeckCardEntry, RealisticCard3D } from './RealisticCard3D';
 
 interface CardsModalProps {
   isOpen: boolean;
@@ -57,11 +65,14 @@ export const CardsModal: React.FC<CardsModalProps> = ({
   onDeleteCard,
   onPayCreditCard,
 }) => {
-  const cards = state.cards ?? [];
+  const rawCards = state.cards ?? [];
+  const cards = useSortedByRecentUse(rawCards, 'card');
   const apps = state.apps ?? [];
   const transactions = state.transactions ?? [];
 
   const [screen, setScreen] = useState<ModalScreen>('list');
+  const [presetKindTab, setPresetKindTab] = useState<'credit' | 'debit'>('credit');
+  const [presetDeckIndex, setPresetDeckIndex] = useState<number>(0);
   const [selectedPreset, setSelectedPreset] = useState<CardPresetDefinition | null>(null);
   const [editingCard, setEditingCard] = useState<UserCard | null>(null);
 
@@ -69,10 +80,13 @@ export const CardsModal: React.FC<CardsModalProps> = ({
   const [cardNameStr, setCardNameStr] = useState('');
   const [selectedLinkedAppId, setSelectedLinkedAppId] = useState('');
   const [creditLimitStr, setCreditLimitStr] = useState('');
+  const [defaultInterestStr, setDefaultInterestStr] = useState('');
+  const [creditUsageMode, setCreditUsageMode] = useState<CreditCardUsageMode>('both');
   const [cycleStartStr, setCycleStartStr] = useState('10');
   const [cycleEndStr, setCycleEndStr] = useState('10');
   const [statementDayStr, setStatementDayStr] = useState('11');
   const [dueDayStr, setDueDayStr] = useState('20');
+  const [gracePeriodStr, setGracePeriodStr] = useState('');
   const [setupError, setSetupError] = useState<string | null>(null);
 
   // Pay Credit Card inline form state
@@ -88,8 +102,13 @@ export const CardsModal: React.FC<CardsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setScreen(financeIsolated && !initialFocusCardId ? 'presets' : 'list');
+    setPresetKindTab('credit');
+    setPresetDeckIndex(0);
     setSelectedPreset(null);
     setEditingCard(null);
+    setCreditUsageMode('both');
+    setDefaultInterestStr('');
+    setGracePeriodStr('');
     setSetupError(null);
     setPayError(null);
     setPendingDeleteCard(null);
@@ -107,6 +126,12 @@ export const CardsModal: React.FC<CardsModalProps> = ({
             setCreditLimitStr(
               target.creditLimit !== undefined ? String(target.creditLimit) : ''
             );
+            setDefaultInterestStr(
+              target.defaultMonthlyInterestPct && target.defaultMonthlyInterestPct > 0
+                ? String(target.defaultMonthlyInterestPct)
+                : ''
+            );
+            setCreditUsageMode(target.creditUsageMode ?? 'both');
             setCycleStartStr(
               target.billingCycleStartDay !== undefined
                 ? String(target.billingCycleStartDay)
@@ -120,7 +145,13 @@ export const CardsModal: React.FC<CardsModalProps> = ({
             setStatementDayStr(
               target.statementDay !== undefined ? String(target.statementDay) : '11'
             );
-            setDueDayStr(target.dueDay !== undefined ? String(target.dueDay) : '20');
+            if (target.gracePeriodDays !== undefined && target.gracePeriodDays >= 1) {
+              setGracePeriodStr(String(target.gracePeriodDays));
+              setDueDayStr('');
+            } else {
+              setGracePeriodStr('');
+              setDueDayStr(target.dueDay !== undefined ? String(target.dueDay) : '20');
+            }
           } else {
             const matched = findMatchingAppForPreset(preset, apps, target.linkedAppId);
             setSelectedLinkedAppId(matched?.id ?? '');
@@ -134,7 +165,7 @@ export const CardsModal: React.FC<CardsModalProps> = ({
         if (m.priorityAmount > 0) {
           setPayingCardId(target.id);
           setPayAmountStr(String(m.priorityAmount));
-          setPayDate(getTodayDateKey());
+          setPayDate(isValidDateKey(todayKey) ? todayKey : getTodayDateKey());
           setPaySourceAppId('');
           return;
         }
@@ -148,7 +179,8 @@ export const CardsModal: React.FC<CardsModalProps> = ({
     [transactions]
   );
 
-  const savingsApps = useMemo(() => apps.filter((a) => a.kind === 'savings'), [apps]);
+  const rawSavingsApps = useMemo(() => apps.filter((a) => a.kind === 'savings'), [apps]);
+  const savingsApps = useSortedByRecentUse(rawSavingsApps, 'app');
 
   const creditPresets = useMemo(
     () => CARD_PRESETS.filter((p) => p.kind === 'credit'),
@@ -169,6 +201,14 @@ export const CardsModal: React.FC<CardsModalProps> = ({
     return num;
   };
 
+  const parseGracePeriodInput = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    if (!Number.isInteger(num) || num < 1 || num > 90) return null;
+    return num;
+  };
+
   const openSetupForPreset = (preset: CardPresetDefinition, existing?: UserCard | null) => {
     setSelectedPreset(preset);
     setEditingCard(existing ?? null);
@@ -179,6 +219,12 @@ export const CardsModal: React.FC<CardsModalProps> = ({
       setCreditLimitStr(
         existing?.creditLimit !== undefined ? String(existing.creditLimit) : ''
       );
+      setDefaultInterestStr(
+        existing?.defaultMonthlyInterestPct && existing.defaultMonthlyInterestPct > 0
+          ? String(existing.defaultMonthlyInterestPct)
+          : ''
+      );
+      setCreditUsageMode(existing?.creditUsageMode ?? 'both');
       setCycleStartStr(
         existing?.billingCycleStartDay !== undefined
           ? String(existing.billingCycleStartDay)
@@ -192,7 +238,13 @@ export const CardsModal: React.FC<CardsModalProps> = ({
       setStatementDayStr(
         existing?.statementDay !== undefined ? String(existing.statementDay) : '11'
       );
-      setDueDayStr(existing?.dueDay !== undefined ? String(existing.dueDay) : '20');
+      if (existing?.gracePeriodDays !== undefined && existing.gracePeriodDays >= 1) {
+        setGracePeriodStr(String(existing.gracePeriodDays));
+        setDueDayStr('');
+      } else {
+        setGracePeriodStr('');
+        setDueDayStr(existing?.dueDay !== undefined ? String(existing.dueDay) : '20');
+      }
     } else {
       const matched = findMatchingAppForPreset(preset, apps, existing?.linkedAppId);
       setSelectedLinkedAppId(matched?.id ?? '');
@@ -212,10 +264,26 @@ export const CardsModal: React.FC<CardsModalProps> = ({
         setSetupError('Enter a valid Credit Limit greater than 0.');
         return;
       }
+
+      const rawInterest = defaultInterestStr.trim();
+      const parsedInterest = rawInterest === '' ? 0 : parseNumericInput(rawInterest);
+      if (
+        rawInterest !== '' &&
+        (!Number.isFinite(parsedInterest) || parsedInterest < 0 || parsedInterest > 1000)
+      ) {
+        setSetupError('Enter a valid default monthly interest % (0 to 1000).');
+        return;
+      }
+      const defaultMonthlyInterestPct =
+        parsedInterest > 0 ? Math.round(parsedInterest * 10000) / 10000 : 0;
+
       const cycleStart = parseDayInput(cycleStartStr);
       const cycleEnd = parseDayInput(cycleEndStr);
       const statementDay = parseDayInput(statementDayStr);
-      const dueDay = parseDayInput(dueDayStr);
+      const hasGraceInput = gracePeriodStr.trim() !== '';
+      const hasDueDayInput = dueDayStr.trim() !== '';
+      const gracePeriodDays = hasGraceInput ? parseGracePeriodInput(gracePeriodStr) : null;
+      const dueDay = hasDueDayInput ? parseDayInput(dueDayStr) : null;
 
       if (cycleStart === null || cycleEnd === null) {
         setSetupError('Enter valid Billing Cycle Start and End days (1–31).');
@@ -225,8 +293,20 @@ export const CardsModal: React.FC<CardsModalProps> = ({
         setSetupError('Enter a valid Statement/Bill Date day (1–31).');
         return;
       }
-      if (dueDay === null) {
-        setSetupError('Enter a valid Payment Due Date day (1–31).');
+      if (hasGraceInput) {
+        if (gracePeriodDays === null) {
+          setSetupError('Enter a valid Grace Period (1–90 days after statement date).');
+          return;
+        }
+      } else if (hasDueDayInput) {
+        if (dueDay === null) {
+          setSetupError('Enter a valid Payment Due Date day (1–31).');
+          return;
+        }
+      } else {
+        setSetupError(
+          'Enter either a Payment Due Date (1–31) or a Grace Period (days after statement date).'
+        );
         return;
       }
 
@@ -240,7 +320,9 @@ export const CardsModal: React.FC<CardsModalProps> = ({
         billingCycleStartDay: cycleStart,
         billingCycleEndDay: cycleEnd,
         statementDay,
-        dueDay,
+        ...(gracePeriodDays !== null ? { gracePeriodDays } : { dueDay: dueDay! }),
+        defaultMonthlyInterestPct,
+        creditUsageMode,
         ...(editingCard?.cashflowSyncEnabled === false ? { cashflowSyncEnabled: false } : {}),
         createdAt: editingCard?.createdAt ?? Date.now(),
       };
@@ -281,7 +363,7 @@ export const CardsModal: React.FC<CardsModalProps> = ({
   const handleOpenPayForm = (card: UserCard, defaultAmount: number) => {
     setPayingCardId(card.id);
     setPayAmountStr(defaultAmount > 0 ? String(defaultAmount) : '');
-    setPayDate(getTodayDateKey());
+    setPayDate(isValidDateKey(todayKey) ? todayKey : getTodayDateKey());
     setPaySourceAppId('');
     setPayError(null);
   };
@@ -545,8 +627,16 @@ export const CardsModal: React.FC<CardsModalProps> = ({
                               <p className="text-[11px] font-mono tabular-nums text-[#808796] truncate">
                                 Cycle {formatOrdinalDay(card.billingCycleStartDay)}–
                                 {formatOrdinalDay(card.billingCycleEndDay)} · Bill{' '}
-                                {formatOrdinalDay(card.statementDay)} · Due{' '}
-                                {formatOrdinalDay(card.dueDay)}
+                                {formatOrdinalDay(card.statementDay)} ·{' '}
+                                {formatCardDueScheduleLabel(card)}
+                                {card.defaultMonthlyInterestPct && card.defaultMonthlyInterestPct > 0
+                                  ? ` · ${card.defaultMonthlyInterestPct}%/mo`
+                                  : ''}
+                                {card.creditUsageMode === 'credit'
+                                  ? ' · Credit only'
+                                  : card.creditUsageMode === 'cash_loan'
+                                    ? ' · Cash Loan only'
+                                    : ''}
                               </p>
                             </div>
                           </div>
@@ -752,64 +842,112 @@ export const CardsModal: React.FC<CardsModalProps> = ({
             </>
           )}
 
-          {screen === 'presets' && (
-            <div className="space-y-5">
-              {/* Group 1: Credit Cards */}
-              <div className="space-y-2.5">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Credit Cards
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {creditPresets.map((preset) => (
-                    <RealisticCard3D
-                      key={preset.id}
-                      presetId={preset.id}
-                      name={preset.name}
-                      kind="credit"
-                      tierLabel={preset.variantLabel}
-                      compact
-                      onClick={() => openSetupForPreset(preset, null)}
-                      className="hover:-translate-y-0.5 active:scale-[0.98]"
-                    />
-                  ))}
-                </div>
-              </div>
+          {screen === 'presets' && (() => {
+            const activePresetList =
+              presetKindTab === 'credit' ? creditPresets : debitPresets;
+            const safeIdx = Math.max(
+              0,
+              Math.min(activePresetList.length - 1, presetDeckIndex)
+            );
+            const activePreset = activePresetList[safeIdx];
+            const deckEntries: DeckCardEntry[] = activePresetList.map((preset) => ({
+              card: {
+                id: preset.id,
+                presetId: preset.id,
+                kind: preset.kind,
+                name: preset.name,
+                variantColor: preset.variantColor,
+                createdAt: 0,
+              },
+            }));
+            const debitPreview =
+              activePreset && activePreset.kind === 'debit'
+                ? renderDebitPreviewBalance(activePreset)
+                : null;
 
-              {/* Group 2: Debit Cards */}
-              <div className="space-y-2.5">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Debit Cards
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {debitPresets.map((preset) => {
-                    const preview = renderDebitPreviewBalance(preset);
-
-                    return (
-                      <div key={preset.id} className="space-y-1.5">
-                        <RealisticCard3D
-                          presetId={preset.id}
-                          name={preset.name}
-                          kind="debit"
-                          tierLabel={preset.variantLabel}
-                          compact
-                          onClick={() => openSetupForPreset(preset, null)}
-                          className="hover:-translate-y-0.5 active:scale-[0.98]"
-                        />
-                        <div className="flex items-center justify-between px-1 text-[11px]">
-                          <span className="text-[#808796] truncate">
-                            {preview.hasAccount ? preview.linkedLabel : 'Link any savings'}
-                          </span>
-                          <span className="font-mono tabular-nums font-semibold text-[#31b5ff] shrink-0">
-                            {preview.hasAccount ? formatPeso(preview.balance) : 'Customize'}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+            return (
+              <div className="space-y-5">
+                {/* Credit vs Debit Card Switcher (kept separate, never mixed together) */}
+                <div
+                  role="tablist"
+                  aria-label="Card category"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100/90 border border-slate-200/80 max-w-[320px] mx-auto"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={presetKindTab === 'credit'}
+                    onClick={() => {
+                      setPresetKindTab('credit');
+                      setPresetDeckIndex(0);
+                    }}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      presetKindTab === 'credit'
+                        ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Credit Card
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={presetKindTab === 'debit'}
+                    onClick={() => {
+                      setPresetKindTab('debit');
+                      setPresetDeckIndex(0);
+                    }}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      presetKindTab === 'debit'
+                        ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Debit Card
+                  </button>
                 </div>
+
+                {/* Finance-Style 3D Stacked Card Deck Picker (Swipe / Arrows / Dots / Tap) */}
+                <div className="pt-1">
+                  <CardsDeck3D
+                    entries={deckEntries}
+                    activeIndex={safeIdx}
+                    onChangeIndex={setPresetDeckIndex}
+                    onOpenCard={(presetId) => {
+                      const picked = activePresetList.find((p) => p.id === presetId);
+                      if (picked) openSetupForPreset(picked, null);
+                    }}
+                    hideSummary
+                  />
+                </div>
+
+                {/* Focused Card Details & Select Action */}
+                {activePreset && (
+                  <div className="max-w-[400px] mx-auto w-full rounded-2xl bg-white/90 border border-slate-200/80 px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {activePreset.variantLabel} {activePreset.kind === 'credit' ? 'Credit' : 'Debit'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {debitPreview
+                          ? debitPreview.hasAccount
+                            ? `${debitPreview.linkedLabel} · ${formatPeso(debitPreview.balance)}`
+                            : 'Link any savings account'
+                          : 'Swipe or tap dots to browse card designs'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSetupForPreset(activePreset, null)}
+                      className="min-h-[44px] px-4 rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    >
+                      Select Card
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {screen === 'setup' && selectedPreset && (
             <form onSubmit={handleSaveSetup} className="space-y-4">
@@ -885,25 +1023,108 @@ export const CardsModal: React.FC<CardsModalProps> = ({
 
               {selectedPreset.kind === 'credit' ? (
                 <div className="space-y-3.5">
+                  {/* Card Usage Preference: Credit / Cash Loan / Both */}
                   <div>
-                    <label
-                      htmlFor="card-credit-limit"
-                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Card Usage
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label="Card usage type"
+                      className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200"
                     >
-                      Credit Limit (₱)
-                    </label>
-                    <input
-                      id="card-credit-limit"
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="e.g. 25000"
-                      value={creditLimitStr}
-                      onChange={(e) => {
-                        setCreditLimitStr(e.target.value);
-                        setSetupError(null);
-                      }}
-                      className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 focus:outline-none focus:border-[#31b5ff]"
-                    />
+                      {(
+                        [
+                          { id: 'credit', label: 'Credit' },
+                          { id: 'cash_loan', label: 'Cash Loan' },
+                          { id: 'both', label: 'Both' },
+                        ] as const
+                      ).map((opt) => {
+                        const isSelected = creditUsageMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() => {
+                              setCreditUsageMode(opt.id);
+                              setSetupError(null);
+                            }}
+                            className={`min-h-[40px] px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                              isSelected
+                                ? opt.id === 'cash_loan'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : opt.id === 'credit'
+                                    ? 'bg-slate-800 text-white shadow-xs'
+                                    : 'bg-[#31b5ff] text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      {creditUsageMode === 'credit'
+                        ? 'Automatically sets new card transactions and loans to Credit.'
+                        : creditUsageMode === 'cash_loan'
+                          ? 'Automatically sets new card transactions and loans to Cash Loan.'
+                          : 'Lets you choose between Credit and Cash Loan whenever you use this card.'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="card-credit-limit"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Credit Limit (₱)
+                      </label>
+                      <input
+                        id="card-credit-limit"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 25000"
+                        value={creditLimitStr}
+                        onChange={(e) => {
+                          setCreditLimitStr(e.target.value);
+                          setSetupError(null);
+                        }}
+                        className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 focus:outline-none focus:border-[#31b5ff]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="card-default-interest"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Default Interest / Month (%)
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="card-default-interest"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0"
+                          value={defaultInterestStr}
+                          onChange={(e) => {
+                            setDefaultInterestStr(e.target.value);
+                            setSetupError(null);
+                          }}
+                          className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                        />
+                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                          %
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Leave blank for 0% per month
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -949,55 +1170,145 @@ export const CardsModal: React.FC<CardsModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label
-                        htmlFor="card-statement-day"
-                        className="block text-xs font-semibold text-slate-700 mb-1.5"
-                      >
-                        Statement / Bill Date
-                      </label>
-                      <input
-                        id="card-statement-day"
-                        type="number"
-                        min={1}
-                        max={31}
-                        value={statementDayStr}
-                        onChange={(e) => {
-                          setStatementDayStr(e.target.value);
-                          setSetupError(null);
-                        }}
-                        className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 focus:outline-none focus:border-[#31b5ff]"
-                      />
+                  <div>
+                    <label
+                      htmlFor="card-statement-day"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Statement / Bill Date (Day of Month)
+                    </label>
+                    <input
+                      id="card-statement-day"
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={statementDayStr}
+                      onChange={(e) => {
+                        setStatementDayStr(e.target.value);
+                        setSetupError(null);
+                      }}
+                      className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 focus:outline-none focus:border-[#31b5ff]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Due Date — fill Grace Period or Due Day
+                      </span>
+                      <span className="text-[10px] font-medium text-slate-400">
+                        Either one works
+                      </span>
                     </div>
-                    <div>
-                      <label
-                        htmlFor="card-due-day"
-                        className="block text-xs font-semibold text-slate-700 mb-1.5"
-                      >
-                        Payment Due Date
-                      </label>
-                      <input
-                        id="card-due-day"
-                        type="number"
-                        min={1}
-                        max={31}
-                        value={dueDayStr}
-                        onChange={(e) => {
-                          setDueDayStr(e.target.value);
-                          setSetupError(null);
-                        }}
-                        className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono tabular-nums text-slate-700 focus:outline-none focus:border-[#31b5ff]"
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="card-grace-period"
+                          className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        >
+                          Grace Period (Days)
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="card-grace-period"
+                            type="number"
+                            min={1}
+                            max={90}
+                            placeholder="e.g. 20"
+                            value={gracePeriodStr}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setGracePeriodStr(nextVal);
+                              if (nextVal.trim() !== '') {
+                                setDueDayStr('');
+                              }
+                              setSetupError(null);
+                            }}
+                            className={`w-full h-11 pl-3.5 pr-12 rounded-xl border text-sm font-mono tabular-nums text-slate-700 placeholder:text-slate-400 focus:outline-none transition-colors ${
+                              gracePeriodStr.trim() !== ''
+                                ? 'bg-[#F0F9FF] border-[#31b5ff]'
+                                : 'bg-slate-50 border-slate-200 focus:border-[#31b5ff]'
+                            }`}
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400">
+                            days
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          Counted from bill date
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="card-due-day"
+                          className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        >
+                          Payment Due Day
+                        </label>
+                        <input
+                          id="card-due-day"
+                          type="number"
+                          min={1}
+                          max={31}
+                          placeholder="e.g. 20"
+                          value={dueDayStr}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setDueDayStr(nextVal);
+                            if (nextVal.trim() !== '') {
+                              setGracePeriodStr('');
+                            }
+                            setSetupError(null);
+                          }}
+                          className={`w-full h-11 px-3.5 rounded-xl border text-sm font-mono tabular-nums text-slate-700 placeholder:text-slate-400 focus:outline-none transition-colors ${
+                            dueDayStr.trim() !== '' && gracePeriodStr.trim() === ''
+                              ? 'bg-[#F0F9FF] border-[#31b5ff]'
+                              : 'bg-slate-50 border-slate-200 focus:border-[#31b5ff]'
+                          }`}
+                        />
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          Fixed day of month (1–31)
+                        </p>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600 font-mono tabular-nums">
-                    Schedule Preview: {formatOrdinalDay(parseDayInput(cycleStartStr) ?? undefined)} to{' '}
-                    {formatOrdinalDay(parseDayInput(cycleEndStr) ?? undefined)} · Bill{' '}
-                    {formatOrdinalDay(parseDayInput(statementDayStr) ?? undefined)} · Due{' '}
-                    {formatOrdinalDay(parseDayInput(dueDayStr) ?? undefined)}
-                  </div>
+                  {(() => {
+                    const previewStmt = parseDayInput(statementDayStr);
+                    const previewGrace = parseGracePeriodInput(gracePeriodStr);
+                    const previewDueDay = parseDayInput(dueDayStr);
+                    const previewInterestRaw = defaultInterestStr.trim();
+                    const previewInterestNum =
+                      previewInterestRaw === '' ? 0 : parseNumericInput(previewInterestRaw);
+                    const previewInterestLabel =
+                      Number.isFinite(previewInterestNum) && previewInterestNum >= 0
+                        ? `${Math.round(previewInterestNum * 10000) / 10000}%/mo`
+                        : '0%/mo';
+
+                    let previewDueLabel = 'Due —';
+                    if (previewGrace !== null) {
+                      const sampleDueDate = computeStatementDueDate(
+                        {
+                          statementDay: previewStmt ?? 11,
+                          gracePeriodDays: previewGrace,
+                        },
+                        todayKey.slice(0, 7)
+                      );
+                      previewDueLabel = `Due +${previewGrace}d (e.g. ${formatShortDueDate(sampleDueDate)})`;
+                    } else if (previewDueDay !== null) {
+                      previewDueLabel = `Due ${formatOrdinalDay(previewDueDay)}`;
+                    }
+
+                    return (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600 font-mono tabular-nums">
+                        Schedule Preview: {formatOrdinalDay(parseDayInput(cycleStartStr) ?? undefined)} to{' '}
+                        {formatOrdinalDay(parseDayInput(cycleEndStr) ?? undefined)} · Bill{' '}
+                        {formatOrdinalDay(previewStmt ?? undefined)} · {previewDueLabel} ·{' '}
+                        {previewInterestLabel}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="space-y-3">

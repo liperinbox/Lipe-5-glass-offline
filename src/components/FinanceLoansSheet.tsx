@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, ChevronRight, Edit2, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Edit2, Minimize2, Trash2, X } from 'lucide-react';
 import { FinanceLoanItem } from '../utils/financeLoans';
 import { MiniCardArtwork } from '../utils/cardManagement';
 import { formatPeso } from '../utils/currency';
@@ -563,11 +563,9 @@ export const FinanceLoansSheet: React.FC<FinanceLoansSheetProps> = ({
             <span className="text-xs sm:text-[13px] font-medium text-[#525866] tabular-nums whitespace-nowrap">
               {activeCount} {activeCount === 1 ? 'active loan' : 'active loans'}
             </span>
-            <ChevronDown
-              className={`w-4 h-4 text-[#808796] transition-transform duration-200 ${
-                isExpanded ? 'rotate-180' : ''
-              }`}
-            />
+            {isExpanded && (
+              <Minimize2 className="w-4 h-4 text-[#808796]" aria-hidden="true" />
+            )}
           </span>
         </button>
 

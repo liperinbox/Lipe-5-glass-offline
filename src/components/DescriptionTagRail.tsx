@@ -16,6 +16,7 @@ import {
 } from '../utils/categoryEssentials';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedMixedByRecentUse } from '../utils/recentUsage';
 
 export interface DescriptionTagEntry {
   key: string; // `${kind}:${id}`
@@ -289,10 +290,11 @@ export const DescriptionTagRail: React.FC<DescriptionTagRailProps> = ({
 }) => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
-  const allTags = useMemo(
+  const rawTags = useMemo(
     () => buildAllDescriptionTags(apps, categories, friends),
     [apps, categories, friends]
   );
+  const allTags = useSortedMixedByRecentUse(rawTags);
 
   const selectedSet = useMemo(() => new Set(selectedTagKeys), [selectedTagKeys]);
 
@@ -372,6 +374,9 @@ export const DescriptionTagRail: React.FC<DescriptionTagRailProps> = ({
                         whileTap={{ scale: 0.9 }}
                         onClick={() => {
                           setAddMenuOpen(false);
+                          if (!isSelected) {
+                            recordRecentUse(entry.kind, entry.id);
+                          }
                           onToggleTag(entry.key);
                         }}
                         aria-pressed={isSelected}

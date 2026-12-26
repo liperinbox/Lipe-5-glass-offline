@@ -1444,6 +1444,24 @@ function buildCardCreateDoc(userId: string, card: UserCard) {
   const bEnd = kind === 'credit' ? clampCardDay(card.billingCycleEndDay) : undefined;
   const sDay = kind === 'credit' ? clampCardDay(card.statementDay) : undefined;
   const dDay = kind === 'credit' ? clampCardDay(card.dueDay) : undefined;
+  const graceRaw = card.gracePeriodDays !== undefined ? Math.round(Number(card.gracePeriodDays)) : NaN;
+  const gDays =
+    kind === 'credit' && Number.isInteger(graceRaw) && graceRaw >= 1 && graceRaw <= 90
+      ? graceRaw
+      : undefined;
+  const interestRaw =
+    card.defaultMonthlyInterestPct !== undefined ? Number(card.defaultMonthlyInterestPct) : NaN;
+  const defaultInterest =
+    kind === 'credit' && Number.isFinite(interestRaw) && interestRaw >= 0 && interestRaw <= 1000
+      ? Math.round(interestRaw * 10000) / 10000
+      : undefined;
+  const usageMode =
+    kind === 'credit' &&
+    (card.creditUsageMode === 'credit' ||
+      card.creditUsageMode === 'cash_loan' ||
+      card.creditUsageMode === 'both')
+      ? card.creditUsageMode
+      : undefined;
 
   return {
     userId,
@@ -1459,6 +1477,9 @@ function buildCardCreateDoc(userId: string, card: UserCard) {
     ...(bEnd !== undefined ? { billingCycleEndDay: bEnd } : {}),
     ...(sDay !== undefined ? { statementDay: sDay } : {}),
     ...(dDay !== undefined ? { dueDay: dDay } : {}),
+    ...(gDays !== undefined ? { gracePeriodDays: gDays } : {}),
+    ...(defaultInterest !== undefined ? { defaultMonthlyInterestPct: defaultInterest } : {}),
+    ...(usageMode !== undefined ? { creditUsageMode: usageMode } : {}),
     ...(linkedAppId ? { linkedAppId } : {}),
     ...(typeof card.cashflowSyncEnabled === 'boolean'
       ? { cashflowSyncEnabled: card.cashflowSyncEnabled }
@@ -1508,6 +1529,38 @@ function buildCardUpdateDoc(prevCard: UserCard, nextCard: UserCard) {
   const dDay = kind === 'credit' ? clampCardDay(nextCard.dueDay) : undefined;
   if (dDay !== undefined) payload.dueDay = dDay;
   else if (prevCard.dueDay !== undefined) payload.dueDay = deleteField();
+
+  const graceRaw =
+    nextCard.gracePeriodDays !== undefined ? Math.round(Number(nextCard.gracePeriodDays)) : NaN;
+  const gDays =
+    kind === 'credit' && Number.isInteger(graceRaw) && graceRaw >= 1 && graceRaw <= 90
+      ? graceRaw
+      : undefined;
+  if (gDays !== undefined) payload.gracePeriodDays = gDays;
+  else if (prevCard.gracePeriodDays !== undefined) payload.gracePeriodDays = deleteField();
+
+  const interestRaw =
+    nextCard.defaultMonthlyInterestPct !== undefined
+      ? Number(nextCard.defaultMonthlyInterestPct)
+      : NaN;
+  const defaultInterest =
+    kind === 'credit' && Number.isFinite(interestRaw) && interestRaw >= 0 && interestRaw <= 1000
+      ? Math.round(interestRaw * 10000) / 10000
+      : undefined;
+  if (defaultInterest !== undefined) payload.defaultMonthlyInterestPct = defaultInterest;
+  else if (prevCard.defaultMonthlyInterestPct !== undefined) {
+    payload.defaultMonthlyInterestPct = deleteField();
+  }
+
+  const usageMode =
+    kind === 'credit' &&
+    (nextCard.creditUsageMode === 'credit' ||
+      nextCard.creditUsageMode === 'cash_loan' ||
+      nextCard.creditUsageMode === 'both')
+      ? nextCard.creditUsageMode
+      : undefined;
+  if (usageMode !== undefined) payload.creditUsageMode = usageMode;
+  else if (prevCard.creditUsageMode !== undefined) payload.creditUsageMode = deleteField();
 
   const linkedAppId =
     kind === 'debit' && nextCard.linkedAppId && VALID_ID_REGEX.test(nextCard.linkedAppId)

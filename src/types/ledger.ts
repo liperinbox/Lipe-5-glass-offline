@@ -75,6 +75,8 @@ export interface Transaction {
 
 export type CardKind = 'credit' | 'debit';
 
+export type CreditCardUsageMode = 'credit' | 'cash_loan' | 'both';
+
 export type CardPresetId =
   | 'credit-obsidian'
   | 'credit-rose'
@@ -101,6 +103,12 @@ export interface UserCard {
   billingCycleEndDay?: number; // 1..31
   statementDay?: number; // 1..31
   dueDay?: number; // 1..31
+  /** Days after statement/bill date before payment is due (alternative to fixed dueDay) */
+  gracePeriodDays?: number; // 1..90
+  /** Default monthly interest percentage (%) for this card (defaults to 0 when omitted) */
+  defaultMonthlyInterestPct?: number;
+  /** Credit card usage preference: Credit only, Cash Loan only, or Both (defaults to 'both') */
+  creditUsageMode?: CreditCardUsageMode;
   /** Linked UserApp ID for Debit Cards */
   linkedAppId?: string;
   /** Per-card Cashflow sync toggle (defaults to true when omitted) */

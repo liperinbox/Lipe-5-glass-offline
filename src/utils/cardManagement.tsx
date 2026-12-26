@@ -2,6 +2,7 @@ import React from 'react';
 import {
   CardKind,
   CardPresetId,
+  CreditCardUsageMode,
   FinanceBankTransaction,
   LedgerState,
   Transaction,
@@ -13,7 +14,7 @@ import {
   findLinkedMainCashflowTransaction,
   isMainCashflowTransactionPaid,
 } from './cardPaidStatus';
-import { addMonths, getDaysInMonth, isValidDateKey, parseMonthKey } from './date';
+import { addDaysToDateKey, addMonths, getDaysInMonth, isValidDateKey, parseMonthKey } from './date';
 import { createTransactionId } from './parser';
 
 export interface CardPresetDefinition {
@@ -252,28 +253,114 @@ export function buildDateForMonthDay(monthKey: string, dayOfMonth: number): stri
 }
 
 /**
- * Computes the exact billing-cycle Due Date (YYYY-MM-DD) for a Credit Card charge
- * based on the card's cutoff day (billingCycleEndDay), statementDay, and dueDay.
+ * Returns true when a credit card uses a statement-relative grace period (days after bill date)
+ * rather than a fixed day-of-month due day.
  */
-export function computeCreditCardChargeDueDate(card: UserCard, txDate: string): string {
-  const safeDate = isValidDateKey(txDate) ? txDate : '2026-01-01';
+export function hasCardGracePeriod(
+  card: Pick<UserCard, 'gracePeriodDays'>
+): boolean {
+  return (
+    typeof card.gracePeriodDays === 'number' &&
+    Number.isFinite(card.gracePeriodDays) &&
+    card.gracePeriodDays >= 1
+  );
+}
+
+/**
+ * Computes the payment due date (YYYY-MM-DD) for a given statement month (YYYY-MM),
+ * honoring either `gracePeriodDays` (counted from statementDate) or fixed `dueDay`.
+ */
+export function computeStatementDueDate(
+  card: Pick<UserCard, 'statementDay' | 'dueDay' | 'gracePeriodDays'>,
+  statementMonth: string
+): string {
   const statementDay = card.statementDay ?? 11;
-  const cycleEndDay = card.billingCycleEndDay ?? Math.max(1, statementDay - 1 || 1);
+  const statementDateKey = buildDateForMonthDay(statementMonth, statementDay);
+  if (hasCardGracePeriod(card)) {
+    return addDaysToDateKey(statementDateKey, Math.round(card.gracePeriodDays!));
+  }
   const dueDay = card.dueDay ?? 20;
-
-  const txMonth = safeDate.slice(0, 7);
-  const cutoffInTxMonth = buildDateForMonthDay(txMonth, cycleEndDay);
-  const cutoffMonth = safeDate <= cutoffInTxMonth ? txMonth : addMonths(txMonth, 1);
-  const statementMonth =
-    statementDay >= cycleEndDay ? cutoffMonth : addMonths(cutoffMonth, 1);
   const dueMonth = dueDay > statementDay ? statementMonth : addMonths(statementMonth, 1);
-
   return buildDateForMonthDay(dueMonth, dueDay);
 }
 
 /**
+ * Checks whether a YYYY-MM-DD date matches one of this credit card's scheduled payment due dates
+ * (supports both fixed `dueDay` and statement-relative `gracePeriodDays`).
+ */
+export function isCardScheduledDueDate(
+  card: Pick<UserCard, 'statementDay' | 'dueDay' | 'gracePeriodDays'>,
+  dateKey: string
+): boolean {
+  if (!isValidDateKey(dateKey)) return false;
+  const monthKey = dateKey.slice(0, 7);
+  if (!hasCardGracePeriod(card)) {
+    const dueDay = card.dueDay ?? 20;
+    return dateKey === buildDateForMonthDay(monthKey, dueDay);
+  }
+  for (let offset = -3; offset <= 1; offset++) {
+    if (computeStatementDueDate(card, addMonths(monthKey, offset)) === dateKey) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Formats a concise due-date schedule label for a Credit Card (e.g. "Due +20d" or "Due 20th").
+ */
+export function formatCardDueScheduleLabel(
+  card: Pick<UserCard, 'dueDay' | 'gracePeriodDays'>,
+  prefix = 'Due '
+): string {
+  if (hasCardGracePeriod(card)) {
+    return `${prefix}+${Math.round(card.gracePeriodDays!)}d after bill`;
+  }
+  return `${prefix}${formatOrdinalDay(card.dueDay ?? 20)}`;
+}
+
+/**
+ * Computes the billing statement month (YYYY-MM) that captures a Credit Card charge on `txDate`.
+ */
+function computeChargeStatementMonth(
+  card: Pick<UserCard, 'statementDay' | 'billingCycleEndDay'>,
+  txDate: string
+): string {
+  const safeDate = isValidDateKey(txDate) ? txDate : '2026-01-01';
+  const statementDay = card.statementDay ?? 11;
+  const cycleEndDay = card.billingCycleEndDay ?? Math.max(1, statementDay - 1 || 1);
+
+  const txMonth = safeDate.slice(0, 7);
+  const cutoffInTxMonth = buildDateForMonthDay(txMonth, cycleEndDay);
+  const cutoffMonth = safeDate <= cutoffInTxMonth ? txMonth : addMonths(txMonth, 1);
+  return statementDay >= cycleEndDay ? cutoffMonth : addMonths(cutoffMonth, 1);
+}
+
+/**
+ * Computes the exact statement date (YYYY-MM-DD) that captures a Credit Card charge on `txDate`.
+ */
+export function computeCreditCardChargeStatementDate(
+  card: Pick<UserCard, 'statementDay' | 'billingCycleEndDay'>,
+  txDate: string
+): string {
+  const statementDay = card.statementDay ?? 11;
+  const statementMonth = computeChargeStatementMonth(card, txDate);
+  return buildDateForMonthDay(statementMonth, statementDay);
+}
+
+/**
+ * Computes the exact billing-cycle Due Date (YYYY-MM-DD) for a Credit Card charge
+ * based on the card's cutoff day (billingCycleEndDay), statementDay, and either
+ * gracePeriodDays (days after statementDay) or fixed dueDay.
+ */
+export function computeCreditCardChargeDueDate(card: UserCard, txDate: string): string {
+  const statementMonth = computeChargeStatementMonth(card, txDate);
+  return computeStatementDueDate(card, statementMonth);
+}
+
+/**
  * Computes consecutive monthly due dates (YYYY-MM-DD) for a Credit Card charge/installment
- * anchored on the card's assigned billing cycle and dueDay.
+ * anchored on the card's assigned billing cycle and grace period or dueDay.
  */
 export function computeCreditCardInstallmentDueDates(
   card: UserCard,
@@ -281,6 +368,15 @@ export function computeCreditCardInstallmentDueDates(
   terms: number
 ): string[] {
   const safeTerms = Math.max(1, Math.min(120, Math.floor(Number(terms) || 1)));
+  if (hasCardGracePeriod(card)) {
+    const firstStatementMonth = computeChargeStatementMonth(card, txDate);
+    const dueDates: string[] = [];
+    for (let i = 0; i < safeTerms; i++) {
+      dueDates.push(computeStatementDueDate(card, addMonths(firstStatementMonth, i)));
+    }
+    return dueDates;
+  }
+
   const firstDueDate = computeCreditCardChargeDueDate(card, txDate);
   if (safeTerms === 1) return [firstDueDate];
 
@@ -443,15 +539,31 @@ export function computeCreditCardMetrics(
   const cycleEndDay = card.billingCycleEndDay ?? Math.max(1, statementDay - 1 || 1);
   const creditLimit = Math.max(0, Number(card.creditLimit) || 0);
 
-  // Determine the current or upcoming due date >= todayKey
-  let nextDueDateKey = buildDateForMonthDay(todayMonth, dueDay);
-  if (nextDueDateKey < safeToday) {
-    nextDueDateKey = buildDateForMonthDay(addMonths(todayMonth, 1), dueDay);
+  // Determine the current or upcoming due date >= todayKey and its corresponding statement month
+  let nextDueDateKey: string;
+  let statementMonth: string;
+  if (hasCardGracePeriod(card)) {
+    let foundStmtMonth = todayMonth;
+    let foundDue = computeStatementDueDate(card, todayMonth);
+    for (let offset = -3; offset <= 3; offset++) {
+      const candidateStmtMonth = addMonths(todayMonth, offset);
+      const candidateDue = computeStatementDueDate(card, candidateStmtMonth);
+      if (candidateDue >= safeToday) {
+        foundStmtMonth = candidateStmtMonth;
+        foundDue = candidateDue;
+        break;
+      }
+    }
+    statementMonth = foundStmtMonth;
+    nextDueDateKey = foundDue;
+  } else {
+    nextDueDateKey = buildDateForMonthDay(todayMonth, dueDay);
+    if (nextDueDateKey < safeToday) {
+      nextDueDateKey = buildDateForMonthDay(addMonths(todayMonth, 1), dueDay);
+    }
+    const dueMonth = nextDueDateKey.slice(0, 7);
+    statementMonth = statementDay <= dueDay ? dueMonth : addMonths(dueMonth, -1);
   }
-  const dueMonth = nextDueDateKey.slice(0, 7);
-
-  // Statement date corresponding to nextDueDateKey
-  const statementMonth = statementDay <= dueDay ? dueMonth : addMonths(dueMonth, -1);
   const statementDateKey = buildDateForMonthDay(statementMonth, statementDay);
 
   // Cycle end cutoff date for that statement (on or before statementDateKey)
@@ -462,9 +574,12 @@ export function computeCreditCardMetrics(
   const nextStatementMonth =
     safeToday > statementDateKey ? addMonths(statementMonth, 1) : statementMonth;
   const nextOpenStatementKey = buildDateForMonthDay(nextStatementMonth, statementDay);
-  const nextOpenDueMonth =
-    dueDay >= statementDay ? nextStatementMonth : addMonths(nextStatementMonth, 1);
-  const openCycleDueDateKey = buildDateForMonthDay(nextOpenDueMonth, dueDay);
+  const openCycleDueDateKey = hasCardGracePeriod(card)
+    ? computeStatementDueDate(card, nextStatementMonth)
+    : buildDateForMonthDay(
+        dueDay >= statementDay ? nextStatementMonth : addMonths(nextStatementMonth, 1),
+        dueDay
+      );
 
   // Gather visible charges & repayments/refunds for this card
   const charges: Transaction[] = [];
@@ -472,6 +587,7 @@ export function computeCreditCardMetrics(
 
   for (const tx of transactions) {
     if (tx.hidden || hiddenIds?.has(tx.id)) continue;
+    if (tx.date > safeToday) continue;
     // Finance-mirrored card charges already exist as individual due-date outflows in Cashflow;
     // loan entries tagged with a Credit Card only display the card logo in Cashflow
     if (tx.linkedFinanceTxId || tx.isLoan) continue;
@@ -604,21 +720,33 @@ export function computeIsolatedCreditCardMetrics(
   const cycleCutoffDateKey = buildDateForMonthDay(cutoffMonth, cycleEndDay);
 
   // Due date for the latest generated statement
-  const latestStmtDueMonth =
-    dueDay >= statementDay ? latestStmtMonth : addMonths(latestStmtMonth, 1);
-  const latestStmtDueDateKey = buildDateForMonthDay(latestStmtDueMonth, dueDay);
-
-  // Upcoming due date >= todayKey
-  let upcomingDueDateKey = buildDateForMonthDay(todayMonth, dueDay);
-  if (upcomingDueDateKey < safeToday) {
-    upcomingDueDateKey = buildDateForMonthDay(addMonths(todayMonth, 1), dueDay);
-  }
+  const latestStmtDueDateKey = hasCardGracePeriod(card)
+    ? computeStatementDueDate(card, latestStmtMonth)
+    : buildDateForMonthDay(
+        dueDay >= statementDay ? latestStmtMonth : addMonths(latestStmtMonth, 1),
+        dueDay
+      );
 
   // Next statement & due date for the current open cycle
   const nextOpenStmtMonth = addMonths(latestStmtMonth, 1);
-  const nextOpenDueMonth =
-    dueDay >= statementDay ? nextOpenStmtMonth : addMonths(nextOpenStmtMonth, 1);
-  const openCycleDueDateKey = buildDateForMonthDay(nextOpenDueMonth, dueDay);
+  const openCycleDueDateKey = hasCardGracePeriod(card)
+    ? computeStatementDueDate(card, nextOpenStmtMonth)
+    : buildDateForMonthDay(
+        dueDay >= statementDay ? nextOpenStmtMonth : addMonths(nextOpenStmtMonth, 1),
+        dueDay
+      );
+
+  // Upcoming due date >= todayKey
+  let upcomingDueDateKey: string;
+  if (hasCardGracePeriod(card)) {
+    upcomingDueDateKey =
+      latestStmtDueDateKey >= safeToday ? latestStmtDueDateKey : openCycleDueDateKey;
+  } else {
+    upcomingDueDateKey = buildDateForMonthDay(todayMonth, dueDay);
+    if (upcomingDueDateKey < safeToday) {
+      upcomingDueDateKey = buildDateForMonthDay(addMonths(todayMonth, 1), dueDay);
+    }
+  }
 
   const cardEntries = financeTransactions.filter((ft) => ft.bankAppId === card.id);
   const charges: FinanceBankTransaction[] = [];
@@ -1006,3 +1134,91 @@ export const MiniCardArtwork: React.FC<{
     </span>
   );
 };
+
+export interface AvailableCreditCardItem {
+  card: UserCard;
+  usageMode: CreditCardUsageMode;
+  availableCredit: number;
+  creditLimit: number;
+  unpaidCharges: number;
+}
+
+export interface AvailableCreditBucket {
+  total: number;
+  creditLimit: number;
+  cards: AvailableCreditCardItem[];
+}
+
+export interface AvailableCreditUsageBreakdown {
+  totalAvailableCredit: number;
+  totalCreditLimit: number;
+  credit: AvailableCreditBucket;
+  cash: AvailableCreditBucket;
+  both: AvailableCreditBucket;
+  allCards: AvailableCreditCardItem[];
+}
+
+function roundCurrency(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Splits total available credit across Credit-only, Cash-Loan-only, and Both cards
+ * based on each credit card's configured `creditUsageMode` (defaults to 'both').
+ */
+export function computeAvailableCreditByUsageMode(
+  cards: UserCard[],
+  financeTransactions: FinanceBankTransaction[],
+  todayKey: string,
+  cashflowTransactions?: Transaction[],
+  hiddenIds?: Set<string>
+): AvailableCreditUsageBreakdown {
+  const creditBucket: AvailableCreditBucket = { total: 0, creditLimit: 0, cards: [] };
+  const cashBucket: AvailableCreditBucket = { total: 0, creditLimit: 0, cards: [] };
+  const bothBucket: AvailableCreditBucket = { total: 0, creditLimit: 0, cards: [] };
+  const allCards: AvailableCreditCardItem[] = [];
+
+  for (const card of cards) {
+    if (card.kind !== 'credit') continue;
+    const metrics = computeIsolatedCreditCardMetrics(
+      card,
+      financeTransactions,
+      todayKey,
+      cashflowTransactions,
+      hiddenIds
+    );
+    const usageMode: CreditCardUsageMode = card.creditUsageMode ?? 'both';
+    const item: AvailableCreditCardItem = {
+      card,
+      usageMode,
+      availableCredit: roundCurrency(metrics.availableCredit),
+      creditLimit: roundCurrency(metrics.creditLimit),
+      unpaidCharges: roundCurrency(metrics.unpaidCharges),
+    };
+    allCards.push(item);
+
+    const target =
+      usageMode === 'credit'
+        ? creditBucket
+        : usageMode === 'cash_loan'
+          ? cashBucket
+          : bothBucket;
+    target.total = roundCurrency(target.total + item.availableCredit);
+    target.creditLimit = roundCurrency(target.creditLimit + item.creditLimit);
+    target.cards.push(item);
+  }
+
+  return {
+    totalAvailableCredit: roundCurrency(
+      creditBucket.total + cashBucket.total + bothBucket.total
+    ),
+    totalCreditLimit: roundCurrency(
+      creditBucket.creditLimit + cashBucket.creditLimit + bothBucket.creditLimit
+    ),
+    credit: creditBucket,
+    cash: cashBucket,
+    both: bothBucket,
+    allCards,
+  };
+}
+

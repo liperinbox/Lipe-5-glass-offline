@@ -772,6 +772,19 @@
           "type": "number",
           "description": "Payment due date day (1-31) for Credit Cards."
         },
+        "gracePeriodDays": {
+          "type": "number",
+          "description": "Days after statement/bill date before payment is due (1-90) for Credit Cards."
+        },
+        "defaultMonthlyInterestPct": {
+          "type": "number",
+          "description": "Default monthly interest percentage (0-1000) for Credit Cards."
+        },
+        "creditUsageMode": {
+          "type": "string",
+          "description": "Preferred credit card usage mode.",
+          "enum": ["credit", "cash_loan", "both"]
+        },
         "linkedAppId": {
           "type": "string",
           "description": "Linked savings UserApp ID for Debit Cards.",

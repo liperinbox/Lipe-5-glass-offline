@@ -15,6 +15,7 @@ import {
 } from '../utils/categoryEssentials';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { UserAppLogo } from '../utils/phAppsCatalog';
+import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 
 export type ResolvedTagItem =
   | { kind: 'app'; item: UserApp; label: string }
@@ -176,6 +177,10 @@ export const FloatingTagOverlay: React.FC<FloatingTagOverlayProps> = ({
   const [centeredIdx, setCenteredIdx] = useState<number>(0);
   const [isFadingToAdd, setIsFadingToAdd] = useState<boolean>(false);
 
+  const sortedApps = useSortedByRecentUse(apps, 'app');
+  const sortedCategories = useSortedByRecentUse(categories, 'category');
+  const sortedFriends = useSortedByRecentUse(friends, 'friend');
+
   const items: Array<{
     id: string;
     label: string;
@@ -184,11 +189,11 @@ export const FloatingTagOverlay: React.FC<FloatingTagOverlayProps> = ({
     friend?: UserFriend;
   }> =
     activeKind === 'app'
-      ? apps.map((a) => ({ id: a.id, label: a.name, app: a }))
+      ? sortedApps.map((a) => ({ id: a.id, label: a.name, app: a }))
       : activeKind === 'category'
-        ? categories.map((c) => ({ id: c.id, label: c.name, category: c }))
+        ? sortedCategories.map((c) => ({ id: c.id, label: c.name, category: c }))
         : activeKind === 'friend'
-          ? friends.map((f) => ({ id: f.id, label: f.name, friend: f }))
+          ? sortedFriends.map((f) => ({ id: f.id, label: f.name, friend: f }))
           : [];
 
   const clearTimers = useCallback(() => {
@@ -369,6 +374,7 @@ export const FloatingTagOverlay: React.FC<FloatingTagOverlayProps> = ({
     }
 
     if (!container || !slot) {
+      recordRecentUse(activeKind, entry.id);
       onSelect(activeKind, entry.id, entry.label);
       return;
     }
@@ -378,6 +384,7 @@ export const FloatingTagOverlay: React.FC<FloatingTagOverlayProps> = ({
     const distFromCenter = Math.abs(itemCenter - viewportCenter);
 
     if (distFromCenter <= 26) {
+      recordRecentUse(activeKind, entry.id);
       onSelect(activeKind, entry.id, entry.label);
       return;
     }
@@ -390,6 +397,7 @@ export const FloatingTagOverlay: React.FC<FloatingTagOverlayProps> = ({
 
     pendingSelectTimerRef.current = window.setTimeout(() => {
       pendingSelectTimerRef.current = null;
+      recordRecentUse(activeKind, entry.id);
       onSelect(activeKind, entry.id, entry.label);
     }, 260);
   };
