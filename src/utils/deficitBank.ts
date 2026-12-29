@@ -1,4 +1,11 @@
-import { DeficitBankTransaction, LowestBalanceInfo } from '../types/ledger';
+import {
+  BalancePoint,
+  DeficitBankTransaction,
+  LedgerState,
+  LowestBalanceInfo,
+  Transaction,
+} from '../types/ledger';
+import { isValidDateKey, minMonth } from './date';
 
 export interface DeficitBankLedgerRow extends DeficitBankTransaction {
   signedDelta: number;
@@ -42,6 +49,30 @@ export function getAutomatedDeficitGoal(lowestPoint?: LowestBalanceInfo | null):
     return 0;
   }
   return roundMoney(Math.abs(lowestPoint.balance));
+}
+
+/**
+ * Finds the nearest upcoming (earliest future) balance point where balance drops below 0.
+ */
+export function getNearestFutureDeficitPoint(
+  points: ReadonlyArray<Pick<BalancePoint, 'date' | 'balance' | 'label' | 'transactionId'>> | null | undefined,
+  todayKey: string
+): LowestBalanceInfo | null {
+  if (!points || points.length === 0) return null;
+  let nearest: LowestBalanceInfo | null = null;
+  for (const pt of points) {
+    if (!isValidDateKey(pt.date) || pt.date <= todayKey) continue;
+    if (!Number.isFinite(pt.balance) || pt.balance >= 0) continue;
+    if (!nearest || pt.date < nearest.date) {
+      nearest = {
+        balance: pt.balance,
+        date: pt.date,
+        label: pt.label,
+        ...(pt.transactionId ? { transactionId: pt.transactionId } : {}),
+      };
+    }
+  }
+  return nearest;
 }
 
 /**
@@ -141,3 +172,89 @@ export function computeDeficitBankLedger(
     rowsNewestFirst: [...rows].reverse(),
   };
 }
+
+/**
+ * Deterministically synchronizes Deficit Bank withdrawals (`type === 'outflow'`)
+ * into the main Cashflow ledger (`state.transactions`) as locked `inflow` entries
+ * on their exact withdrawal date, automatically adding the withdrawn funds to
+ * main Savings & Cashflow. Deposits (`type === 'inflow'`) remain isolated inside
+ * Deficit Bank, and deleting a withdrawal in Deficit Bank automatically removes
+ * its mirrored Cashflow row.
+ */
+export function syncDeficitBankTransactions(
+  state: LedgerState,
+  todayKey: string
+): LedgerState {
+  const entries = state.deficitBankTransactions ?? [];
+  const existingTxs = state.transactions ?? [];
+
+  const nonDeficitTxs: Transaction[] = [];
+  const existingByDeficitId = new Map<string, Transaction>();
+
+  for (const tx of existingTxs) {
+    if (tx.deficitBankTxId) {
+      existingByDeficitId.set(tx.deficitBankTxId, tx);
+    } else {
+      nonDeficitTxs.push(tx);
+    }
+  }
+
+  const desiredDeficitTxs: Transaction[] = [];
+  for (const entry of entries) {
+    if (entry.type !== 'outflow') continue;
+    if (!isValidDateKey(entry.date)) continue;
+    const roundedAmount = roundMoney(entry.amount);
+    if (!Number.isFinite(roundedAmount) || roundedAmount <= 0) continue;
+
+    const existing = existingByDeficitId.get(entry.id);
+    const status = entry.date <= todayKey ? 'confirmed' : 'pending';
+    const description =
+      entry.description.trim().slice(0, 300) || 'Withdrawn from Deficit Bank';
+
+    desiredDeficitTxs.push({
+      id: existing?.id ?? `db_cf_${entry.id}`,
+      date: entry.date,
+      description,
+      type: 'inflow',
+      amount: roundedAmount,
+      status,
+      createdAt: existing?.createdAt ?? entry.createdAt,
+      deficitBankTxId: entry.id,
+    });
+  }
+
+  const nextTransactions = [...nonDeficitTxs, ...desiredDeficitTxs];
+
+  let nextRootMonth = state.rootMonth;
+  if (desiredDeficitTxs.length > 0) {
+    const months = desiredDeficitTxs.map((t) => t.date.slice(0, 7));
+    if (nextRootMonth) months.push(nextRootMonth);
+    nextRootMonth = minMonth(months);
+  }
+
+  const unchanged =
+    nextRootMonth === state.rootMonth &&
+    nextTransactions.length === existingTxs.length &&
+    nextTransactions.every((tx, idx) => {
+      const prev = existingTxs[idx];
+      return (
+        prev &&
+        prev.id === tx.id &&
+        prev.date === tx.date &&
+        prev.description === tx.description &&
+        prev.type === tx.type &&
+        prev.amount === tx.amount &&
+        prev.status === tx.status &&
+        prev.deficitBankTxId === tx.deficitBankTxId
+      );
+    });
+
+  if (unchanged) return state;
+
+  return {
+    ...state,
+    rootMonth: nextRootMonth,
+    transactions: nextTransactions,
+  };
+}
+

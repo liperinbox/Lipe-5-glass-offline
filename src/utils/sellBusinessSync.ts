@@ -2,15 +2,223 @@ import {
   FinanceBankTransaction,
   LedgerState,
   SellBusinessBatch,
+  SellBusinessCatalogItem,
   SellBusinessItem,
   SellBusinessRecord,
   Transaction,
 } from '../types/ledger';
 import { computeCreditCardChargeDueDate } from './cardManagement';
 import { compareMonths, minMonth } from './date';
+import { createTransactionId } from './parser';
 
 function roundPeso(val: number): number {
   return Math.round(val * 100) / 100;
+}
+
+export const MAX_SELL_CATALOG_ITEMS = 500;
+
+export function sanitizeVolumeMl(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const clamped = Math.min(100000, num);
+  return Math.round(clamped * 100) / 100;
+}
+
+export function formatVolumeMl(volumeMl?: number): string {
+  const clean = sanitizeVolumeMl(volumeMl);
+  if (clean === undefined) return '';
+  return `${clean} ml`;
+}
+
+export function formatSellItemSpec(brand?: string, volumeMl?: number): string {
+  const parts: string[] = [];
+  const trimmedBrand = typeof brand === 'string' ? brand.trim() : '';
+  if (trimmedBrand) parts.push(trimmedBrand);
+  const volText = formatVolumeMl(volumeMl);
+  if (volText) parts.push(volText);
+  return parts.join(' · ');
+}
+
+export function normalizeSellCatalogKey(
+  name: string,
+  brand?: string,
+  volumeMl?: number
+): string {
+  const normName = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  const normBrand = (brand ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const cleanVol = sanitizeVolumeMl(volumeMl);
+  return `${normName}|${normBrand}|${cleanVol !== undefined ? cleanVol : ''}`;
+}
+
+function resolveUniqueCatalogId(
+  preferredId: string | undefined,
+  usedIds: Set<string>
+): string {
+  const clean = typeof preferredId === 'string' ? preferredId.trim() : '';
+  if (clean && !usedIds.has(clean)) {
+    usedIds.add(clean);
+    return clean;
+  }
+  let generated = `cat_${createTransactionId()}`;
+  while (usedIds.has(generated)) {
+    generated = `cat_${createTransactionId()}`;
+  }
+  usedIds.add(generated);
+  return generated;
+}
+
+/**
+ * Merges persisted `business.catalog` entries with all historical items in `business.batches`,
+ * deduplicated by normalized (name, brand, volumeMl), keeping the newest entry for each item
+ * and guaranteeing unique IDs across distinct catalog entries.
+ */
+export function mergeSellBusinessCatalog(
+  existingCatalog: SellBusinessCatalogItem[] | undefined,
+  batches: SellBusinessBatch[]
+): SellBusinessCatalogItem[] {
+  const byKey = new Map<string, SellBusinessCatalogItem>();
+  const usedIds = new Set<string>();
+
+  const consider = (entry: SellBusinessCatalogItem) => {
+    const trimmedName = entry.name.trim();
+    if (!trimmedName) return;
+    const trimmedBrand = entry.brand?.trim() || undefined;
+    const cleanVol = sanitizeVolumeMl(entry.volumeMl);
+    const key = normalizeSellCatalogKey(trimmedName, trimmedBrand, cleanVol);
+    const prev = byKey.get(key);
+    if (!prev || entry.updatedAt >= prev.updatedAt) {
+      const id = prev ? prev.id : resolveUniqueCatalogId(entry.id, usedIds);
+      byKey.set(key, {
+        id,
+        name: trimmedName.slice(0, 120),
+        ...(trimmedBrand ? { brand: trimmedBrand.slice(0, 80) } : {}),
+        ...(cleanVol !== undefined ? { volumeMl: cleanVol } : {}),
+        logoId: entry.logoId,
+        retailPrice: roundPeso(Math.max(0, Number(entry.retailPrice) || 0)),
+        sellingPrice: roundPeso(Math.max(0, Number(entry.sellingPrice) || 0)),
+        updatedAt: Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0 ? entry.updatedAt : 0,
+      });
+    }
+  };
+
+  for (const batch of batches) {
+    const ts =
+      typeof batch.updatedAt === 'number' && Number.isFinite(batch.updatedAt)
+        ? batch.updatedAt
+        : batch.createdAt;
+    for (const item of batch.items) {
+      consider({
+        id: item.id,
+        name: item.name,
+        brand: item.brand,
+        volumeMl: item.volumeMl,
+        logoId: item.logoId,
+        retailPrice: item.retailPrice,
+        sellingPrice: item.sellingPrice,
+        updatedAt: ts,
+      });
+    }
+  }
+
+  for (const catItem of existingCatalog ?? []) {
+    consider(catItem);
+  }
+
+  return Array.from(byKey.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SELL_CATALOG_ITEMS);
+}
+
+/**
+ * Upserts newly saved (or deleted-batch preserved) items into the persistent catalog
+ * so they remain on record even when stock reaches 0 or a batch is removed.
+ */
+export function upsertItemsIntoSellCatalog(
+  existingCatalog: SellBusinessCatalogItem[] | undefined,
+  batches: SellBusinessBatch[],
+  itemsToUpsert: SellBusinessItem[],
+  now: number
+): SellBusinessCatalogItem[] {
+  const merged = mergeSellBusinessCatalog(existingCatalog, batches);
+  const byKey = new Map<string, SellBusinessCatalogItem>();
+  const usedIds = new Set<string>();
+  for (const entry of merged) {
+    byKey.set(normalizeSellCatalogKey(entry.name, entry.brand, entry.volumeMl), entry);
+    usedIds.add(entry.id);
+  }
+
+  itemsToUpsert.forEach((item, idx) => {
+    const trimmedName = item.name.trim();
+    if (!trimmedName) return;
+    const trimmedBrand = item.brand?.trim() || undefined;
+    const cleanVol = sanitizeVolumeMl(item.volumeMl);
+    const key = normalizeSellCatalogKey(trimmedName, trimmedBrand, cleanVol);
+    const existing = byKey.get(key);
+    const id = existing ? existing.id : resolveUniqueCatalogId(item.id, usedIds);
+    byKey.set(key, {
+      id,
+      name: trimmedName.slice(0, 120),
+      ...(trimmedBrand ? { brand: trimmedBrand.slice(0, 80) } : {}),
+      ...(cleanVol !== undefined ? { volumeMl: cleanVol } : {}),
+      logoId: item.logoId,
+      retailPrice: roundPeso(Math.max(0, Number(item.retailPrice) || 0)),
+      sellingPrice: roundPeso(Math.max(0, Number(item.sellingPrice) || 0)),
+      updatedAt: now + idx,
+    });
+  });
+
+  return Array.from(byKey.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SELL_CATALOG_ITEMS);
+}
+
+/**
+ * Filters remembered catalog items by initial letters / query against item name, brand, and ml.
+ * Prefix matches on item name rank first, then word-prefix on name, then brand prefix, then substring.
+ */
+export function filterSellCatalogSuggestions(
+  catalog: SellBusinessCatalogItem[],
+  query: string,
+  limit = 8
+): SellBusinessCatalogItem[] {
+  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!q) return [];
+
+  const scored: Array<{ item: SellBusinessCatalogItem; score: number }> = [];
+
+  for (const item of catalog) {
+    const nameLower = item.name.trim().toLowerCase();
+    const brandLower = (item.brand ?? '').trim().toLowerCase();
+    const volLower = item.volumeMl !== undefined ? `${item.volumeMl}ml` : '';
+    const volSpaced = item.volumeMl !== undefined ? `${item.volumeMl} ml` : '';
+    const combined = [nameLower, brandLower, volLower, volSpaced].filter(Boolean).join(' ');
+
+    let score = 0;
+    if (nameLower.startsWith(q)) {
+      score = 400;
+    } else if (nameLower.split(/\s+/).some((word) => word.startsWith(q))) {
+      score = 320;
+    } else if (brandLower && brandLower.startsWith(q)) {
+      score = 260;
+    } else if (brandLower && brandLower.split(/\s+/).some((word) => word.startsWith(q))) {
+      score = 220;
+    } else if (combined.includes(q)) {
+      score = 120;
+    }
+
+    if (score > 0) {
+      scored.push({ item, score });
+    }
+  }
+
+  return scored
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.item.updatedAt - a.item.updatedAt;
+    })
+    .slice(0, limit)
+    .map((entry) => entry.item);
 }
 
 export interface SellItemMetrics {

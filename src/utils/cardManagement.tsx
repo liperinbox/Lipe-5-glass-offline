@@ -689,6 +689,48 @@ export interface IsolatedCreditCardMetrics {
 }
 
 /**
+ * Resolves the principal (borrowed/charged) portion of a Credit Card Finance entry,
+ * excluding monthly add-on interest so credit limit usage and restorations reflect
+ * only the borrowed amount and never the interest.
+ */
+export function resolveFinanceEntryPrincipal(ch: FinanceBankTransaction): number {
+  const chargeAmt = roundPeso(Math.abs(ch.delta));
+  if (chargeAmt <= 0) return 0;
+
+  const hasInterest =
+    typeof ch.interestPct === 'number' &&
+    Number.isFinite(ch.interestPct) &&
+    ch.interestPct > 0;
+  if (!hasInterest) {
+    return chargeAmt;
+  }
+
+  const terms =
+    typeof ch.installmentTerms === 'number' &&
+    Number.isInteger(ch.installmentTerms) &&
+    ch.installmentTerms >= 1
+      ? ch.installmentTerms
+      : 1;
+
+  if (
+    typeof ch.principalAmount === 'number' &&
+    Number.isFinite(ch.principalAmount) &&
+    ch.principalAmount > 0
+  ) {
+    const safePrincipal = roundPeso(ch.principalAmount);
+    const basePrincipal = roundPeso(safePrincipal / terms);
+    const isLast = ch.installmentIndex === terms;
+    const entryPrincipal = isLast
+      ? roundPeso(safePrincipal - basePrincipal * (terms - 1))
+      : basePrincipal;
+    return Math.min(chargeAmt, Math.max(0, entryPrincipal));
+  }
+
+  const divisor = 1 + (terms * ch.interestPct!) / 100;
+  return divisor > 0 ? roundPeso(chargeAmt / divisor) : chargeAmt;
+}
+
+/**
  * Computes isolated Credit Card Available Credit, Bills (generated statement balance),
  * Unbilled (open cycle charges), and per-entry status strictly from Admin Finance entries.
  * Never reads from or writes to the main Cashflow ledger.
@@ -790,6 +832,7 @@ export function computeIsolatedCreditCardMetrics(
   let remainingPaymentPool = totalPayments;
   let billedStatementBalance = 0;
   let unbilledCycleBalance = 0;
+  let unpaidPrincipalTotal = 0;
 
   for (const ch of charges) {
     const linkedTx = mainCashflowIndex
@@ -813,6 +856,13 @@ export function computeIsolatedCreditCardMetrics(
       continue;
     }
 
+    const fullPrincipal = resolveFinanceEntryPrincipal(ch);
+    const remainingPrincipal =
+      chargeAmt > 0 && remainingCharge < chargeAmt
+        ? roundPeso(fullPrincipal * (remainingCharge / chargeAmt))
+        : fullPrincipal;
+    unpaidPrincipalTotal = roundPeso(unpaidPrincipalTotal + remainingPrincipal);
+
     const effectiveDueDate = linkedTx?.date ?? ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
     const hasExplicitDueDate = Boolean(linkedTx?.date ?? ch.dueDate);
     const isBilled = hasExplicitDueDate
@@ -828,7 +878,7 @@ export function computeIsolatedCreditCardMetrics(
     }
   }
 
-  const unpaidCharges = roundPeso(billedStatementBalance + unbilledCycleBalance);
+  const unpaidCharges = roundPeso(unpaidPrincipalTotal);
   const availableCredit = roundPeso(Math.max(0, creditLimit - unpaidCharges));
   const hasBilledStatement = billedStatementBalance > 0;
   const nextDueDateKey = hasBilledStatement ? latestStmtDueDateKey : upcomingDueDateKey;

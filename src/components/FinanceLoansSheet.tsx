@@ -312,7 +312,9 @@ export const FinanceLoanDetailModal: React.FC<FinanceLoanDetailModalProps> = ({
                       ? 'Loan app'
                       : loan.domain === 'card'
                         ? 'Card'
-                        : 'Friend'}
+                        : loan.domain === 'friend'
+                          ? 'Friend'
+                          : 'Source'}
                   </span>
                   <span className="inline-flex items-center gap-2 font-semibold text-[#18181B] min-w-0">
                     {loan.domain === 'card' && loan.cardPresetId ? (

@@ -4,6 +4,7 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  ClipboardList,
   History,
   X,
 } from 'lucide-react';
@@ -36,6 +37,8 @@ interface TopNavProps {
   realtimeTodayKey?: string;
   isTimeMachineActive?: boolean;
   showDateButton?: boolean;
+  pendingPlansCount?: number;
+  onOpenPlans?: () => void;
   onViewDate?: (dateKey: string) => void;
   onReturnToday?: () => void;
 }
@@ -109,6 +112,8 @@ export const TopNav: React.FC<TopNavProps> = ({
   realtimeTodayKey,
   isTimeMachineActive = false,
   showDateButton = false,
+  pendingPlansCount = 0,
+  onOpenPlans,
   onViewDate,
   onReturnToday,
 }) => {
@@ -153,6 +158,49 @@ export const TopNav: React.FC<TopNavProps> = ({
 
         <div className="flex items-center gap-2">
           <PWAInstallButton variant="header" />
+
+          {showDateButton && onOpenPlans && (
+            <button
+              type="button"
+              aria-label={
+                pendingPlansCount > 0
+                  ? `Plans (${pendingPlansCount} pending from Time Machine)`
+                  : 'Plans from Time Machine'
+              }
+              title="Plans from Time Machine"
+              onClick={() => {
+                setOpenAlerts(false);
+                onOpenPlans();
+              }}
+              className={`relative flex items-center justify-center rounded-full cursor-pointer transition-transform duration-150 active:scale-95 ${
+                isHomeDotGrid
+                  ? 'w-10 h-10 sm:w-11 sm:h-11 home-widget-box text-[#18181B]'
+                  : 'w-11 h-11 lg-glass-control text-[#525866]'
+              }`}
+            >
+              <ClipboardList
+                className={`w-[19px] h-[19px] ${
+                  isTimeMachineActive
+                    ? 'text-[#0284C7]'
+                    : isHomeDotGrid
+                      ? 'text-[#18181B]'
+                      : 'text-[#525866]'
+                }`}
+                strokeWidth={2.05}
+              />
+              {pendingPlansCount > 0 && (
+                <span
+                  className={`absolute flex items-center justify-center rounded-full bg-[#31b5ff] text-white text-[10.5px] font-bold tabular-nums shadow-sm ${
+                    isHomeDotGrid
+                      ? '-top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1'
+                      : '-top-1 -right-1 min-w-[20px] h-5 px-1 ring-2 ring-white/95'
+                  }`}
+                >
+                  {pendingPlansCount > 99 ? '99+' : pendingPlansCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {showDateButton && activeDateKey && (
             <button

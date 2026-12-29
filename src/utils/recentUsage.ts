@@ -52,6 +52,30 @@ export function getRecentUsageMap(): Record<string, number> {
   return readStoredUsageMap();
 }
 
+export function restoreRecentUsageMap(incoming: Record<string, number>): void {
+  const current = readStoredUsageMap();
+  const merged: Record<string, number> = { ...current };
+  let changed = false;
+
+  for (const [key, val] of Object.entries(incoming)) {
+    if (
+      /^(card|friend|app|category):[a-zA-Z0-9_\-]{1,128}$/.test(key) &&
+      typeof val === 'number' &&
+      Number.isFinite(val) &&
+      val > 0
+    ) {
+      if (val > (merged[key] ?? 0)) {
+        merged[key] = val;
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    persistUsageMap(merged);
+  }
+}
+
 export function getRecentUseTimestamp(
   kind: RecentUsageKind,
   id: string,

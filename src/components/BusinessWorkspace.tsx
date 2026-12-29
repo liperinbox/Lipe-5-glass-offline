@@ -7,17 +7,13 @@ import {
   ArrowUpRight,
   Banknote,
   Briefcase,
-  Calendar,
   Check,
-  ChevronDown,
   CreditCard,
   Edit2,
   Layers,
-  LightbulbOff,
   Minimize2,
   Percent,
   Plus,
-  Sparkles,
   Store,
   Trash2,
   UserPlus,
@@ -173,13 +169,22 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
     }
   }, [todayKey, editingLoanId]);
 
-  // Expanded schedule accordion per loan
-  const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
+  // Selected loan for detail modal window
+  const [selectedLoanId, setSelectedLoanId] = useState<string | null>(null);
   // Inline quick modals
   const [friendModalOpen, setFriendModalOpen] = useState(false);
   const [debtAppModalOpen, setDebtAppModalOpen] = useState(false);
   // Delete confirmation
   const [pendingDeleteLoan, setPendingDeleteLoan] = useState<BusinessLoanRecord | null>(null);
+
+  useEffect(() => {
+    if (!selectedLoanId || pendingDeleteLoan) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedLoanId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedLoanId, pendingDeleteLoan]);
 
   // Per-business minimize/expand state (Loan Business + every Sell Business)
   const [minimizedMap, setMinimizedMap] = useState<Record<string, boolean>>(() =>
@@ -600,9 +605,26 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
 
     onSaveBusinessLoan(record);
     setComposerOpen(false);
-    setExpandedLoanId(record.id);
+    setSelectedLoanId(null);
     resetComposer();
   };
+
+  const selectedLoanDetail = useMemo(() => {
+    if (!selectedLoanId) return null;
+    const loan = businessLoans.find((l) => l.id === selectedLoanId);
+    if (!loan) return null;
+    const friend = friends.find((f) => f.id === loan.borrowerFriendId);
+    const source = resolveFundingSource(loan.fundingSourceKind, loan.fundingSourceId, cards, apps);
+    const schedule = computeBusinessLoanSchedule({
+      principalAmount: loan.principalAmount,
+      happeningDate: loan.happeningDate,
+      cardInterestPct: loan.cardInterestPct,
+      profitInterestPct: loan.profitInterestPct,
+      terms: loan.terms,
+      source,
+    });
+    return { loan, friend, source, schedule };
+  }, [selectedLoanId, businessLoans, friends, cards, apps]);
 
   const showCreditSources = parsedAmount > 0;
   const showInterestAndTerms =
@@ -703,7 +725,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* Main Liquid Glass Loan Business Sheet (Minimizable) */}
+      {/* Main Liquid Glass Loan Business Sheet (Compact & Minimizable) */}
       {isLoanBusinessMinimized ? (
         <div
           role="button"
@@ -716,111 +738,115 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
             }
           }}
           aria-label="Expand Loan Business sheet"
-          className="w-full rounded-[24px] lg-sheet lg-refract-edge px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/80 transition-colors group"
+          className="w-full rounded-[22px] lg-sheet lg-refract-edge px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/80 transition-colors"
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 transition-colors ${
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
                 isEnabled
                   ? 'bg-[#E0F4FF] border-[#31b5ff]/35 text-[#0284C7]'
                   : 'bg-slate-100 border-slate-200 text-slate-400'
               }`}
             >
-              <Briefcase className="w-5 h-5" strokeWidth={2} />
+              <Briefcase className="w-4 h-4" strokeWidth={2} />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
                   Loan Business
                 </h2>
                 <span
-                  className={`text-[11px] font-semibold ${
+                  className={`text-[11px] font-medium shrink-0 ${
                     isEnabled ? 'text-[#0284C7]' : 'text-slate-400'
                   }`}
                 >
-                  {isEnabled ? '· Synced' : '· Paused'}
+                  · {isEnabled ? `${portfolioSummary.loanCount}` : 'Paused'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 truncate">
-                {portfolioSummary.loanCount}{' '}
-                {portfolioSummary.loanCount === 1 ? 'loan' : 'loans'} · Principal{' '}
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
                 {formatPeso(portfolioSummary.totalPrincipal)}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-            <div className="text-right">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                Est. Net Profit
-              </p>
-              <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-[#16A34A]">
-                +{formatPeso(portfolioSummary.totalExpectedProfit)}
-              </p>
-            </div>
-          </div>
+          <p className="font-mono tabular-nums text-sm font-bold text-[#16A34A] shrink-0">
+            +{formatPeso(portfolioSummary.totalExpectedProfit)}
+          </p>
         </div>
       ) : (
-      <div className="rounded-[28px] lg-sheet lg-refract-edge overflow-hidden">
-        {/* Card Header with Top-Right Master Light Switch + Minimize */}
-        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-white/65 flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
+      <div className="rounded-[24px] lg-sheet lg-refract-edge overflow-hidden">
+        {/* Compact Header: Title, Add Loan, Master Switch & Minimize */}
+        <div className="px-4 sm:px-5 py-3 border-b border-white/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 transition-colors ${
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
                 isEnabled
                   ? 'bg-[#E0F4FF] border-[#31b5ff]/35 text-[#0284C7]'
                   : 'bg-slate-100 border-slate-200 text-slate-400'
               }`}
             >
-              <Briefcase className="w-5 h-5" strokeWidth={2} />
+              <Briefcase className="w-4 h-4" strokeWidth={2} />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900">
-                  Loan Business
-                </h2>
-                <span
-                  className={`text-[11px] font-semibold tracking-tight ${
-                    isEnabled ? 'text-[#0284C7]' : 'text-slate-400'
-                  }`}
-                >
-                  {isEnabled ? '· Synced to Finance & Cashflow' : '· Reflections Paused'}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
-                Credit-funded lending with automatic card limits, borrower inflows, and due-date outflows.
-              </p>
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
+                Loan Business
+              </h2>
+              <span
+                className={`text-[11px] font-medium shrink-0 ${
+                  isEnabled ? 'text-slate-400' : 'text-amber-600'
+                }`}
+              >
+                {isEnabled ? `· ${portfolioSummary.loanCount}` : '· Paused'}
+              </span>
             </div>
           </div>
 
-          {/* Standalone Master Toggle Switch + Minimize Button */}
-          <div className="shrink-0 flex items-center gap-2.5">
+          <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
+            {composerOpen ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setComposerOpen(false);
+                  resetComposer();
+                }}
+                className="inline-flex items-center gap-1 px-3 min-h-[34px] rounded-full lg-glass-control text-[#525866] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleOpenNewLoan}
+                className="inline-flex items-center gap-1 px-3 min-h-[34px] rounded-full lg-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <span>Add</span>
+              </button>
+            )}
+
             <button
               type="button"
               role="switch"
               aria-checked={isEnabled}
               aria-label={
                 isEnabled
-                  ? 'Deactivate Loan Business reflections in Finance and Cashflow'
-                  : 'Activate Loan Business reflections in Finance and Cashflow'
+                  ? 'Pause Loan Business sync'
+                  : 'Activate Loan Business sync'
               }
-              title={
-                isEnabled
-                  ? 'Loan Business sync active — click to pause'
-                  : 'Loan Business sync paused — click to activate'
-              }
+              title={isEnabled ? 'Synced — click to pause' : 'Paused — click to activate'}
               onClick={() => onToggleBusinessLoanEnabled(!isEnabled)}
-              className="group min-h-[44px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none"
+              className="group min-h-[36px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none"
             >
               <span
                 aria-hidden="true"
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/50 group-focus-visible:ring-offset-2 ${
+                className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-[#31b5ff]/50 group-focus-visible:ring-offset-1 ${
                   isEnabled ? 'bg-[#31b5ff]' : 'bg-slate-200'
                 }`}
               >
                 <span
-                  className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                    isEnabled ? 'translate-x-6' : 'translate-x-1'
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                    isEnabled ? 'translate-x-5' : 'translate-x-1'
                   }`}
                 />
               </span>
@@ -829,176 +855,104 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => toggleBusinessMinimized(LOAN_BUSINESS_MINIMIZE_KEY)}
-              title="Minimize Loan Business sheet"
+              title="Minimize Loan Business"
               aria-label="Minimize Loan Business"
-              className="w-10 h-10 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition-colors"
             >
-              <Minimize2 className="w-4 h-4" />
+              <Minimize2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Paused Notice when Light Switch is OFF */}
+        {/* Slim Paused Notice */}
         <AnimatePresence initial={false}>
           {!isEnabled && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
-              className="overflow-hidden border-b border-slate-200/80 bg-slate-50"
+              transition={{ duration: 0.16 }}
+              className="overflow-hidden border-b border-slate-200/70 bg-slate-50/90"
             >
-              <div className="px-5 sm:px-6 py-3 flex items-center justify-between gap-3 text-xs text-slate-600">
-                <div className="flex items-center gap-2 min-w-0">
-                  <LightbulbOff className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>
-                    Light switch is <strong>OFF</strong> — all Loan Business entries have been
-                    removed from <strong>Finance</strong> and <strong>Cashflow</strong>. Turn it
-                    back ON anytime to re-sync your saved loans.
-                  </span>
-                </div>
-              </div>
+              <p className="px-4 sm:px-5 py-1.5 text-[11px] font-medium text-slate-500">
+                Paused · Hidden from Finance &amp; Cashflow
+              </p>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Single-Elevation Portfolio KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 border-b border-slate-200/80 bg-slate-50/50">
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Principal Lent
-            </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-slate-900">
+        {/* Compact 3-Column Summary Strip */}
+        <div className="grid grid-cols-3 divide-x divide-slate-200/75 border-b border-slate-200/75 bg-slate-50/45">
+          <div className="px-3 sm:px-4 py-2.5 min-w-0">
+            <p className="text-[11px] font-medium text-slate-400 truncate">Principal</p>
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900 truncate">
               {formatPeso(portfolioSummary.totalPrincipal)}
             </p>
           </div>
 
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Est. Net Profit
-            </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-[#16A34A]">
+          <div className="px-3 sm:px-4 py-2.5 min-w-0">
+            <p className="text-[11px] font-medium text-slate-400 truncate">Profit</p>
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-[#16A34A] truncate">
               +{formatPeso(portfolioSummary.totalExpectedProfit)}
             </p>
           </div>
 
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Next Collection
+          <div className="px-3 sm:px-4 py-2.5 min-w-0">
+            <p className="text-[11px] font-medium text-slate-400 truncate">
+              {portfolioSummary.nextCollection
+                ? `Next · ${formatShortDueDate(portfolioSummary.nextCollection.date)}`
+                : 'Next'}
             </p>
-            {portfolioSummary.nextCollection ? (
-              <div className="mt-1">
-                <p className="font-mono tabular-nums text-base sm:text-lg font-bold text-[#0284C7]">
-                  {formatPeso(portfolioSummary.nextCollection.amount)}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {formatShortDueDate(portfolioSummary.nextCollection.date)} ·{' '}
-                  {portfolioSummary.nextCollection.name}
-                </p>
-              </div>
-            ) : (
-              <p className="mt-1 font-mono text-lg font-bold text-slate-300">—</p>
-            )}
-          </div>
-
-          <div className="px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Saved Loans
-            </p>
-            <p className="mt-1 font-mono tabular-nums text-lg sm:text-xl font-bold text-slate-900">
-              {portfolioSummary.loanCount}{' '}
-              <span className="text-xs font-sans font-medium text-slate-400">
-                {portfolioSummary.loanCount === 1 ? 'record' : 'records'}
-              </span>
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold text-[#0284C7] truncate">
+              {portfolioSummary.nextCollection
+                ? formatPeso(portfolioSummary.nextCollection.amount)
+                : '—'}
             </p>
           </div>
         </div>
 
-        {/* Action Bar + Progressive Add/Edit Loan Composer */}
-        <div className="p-5 sm:p-6 space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
-                {composerOpen
-                  ? editingLoanId
-                    ? 'Edit Loan Transaction'
-                    : 'New Loan Transaction'
-                  : 'Loan Ledger'}
-              </h2>
-              <p className="text-xs text-slate-500">
-                {composerOpen
-                  ? 'Borrower pays 1 day before the card/app due date. Happening date stays out of Cashflow.'
-                  : 'Manage borrowers, credit sources, and installment schedules.'}
-              </p>
-            </div>
-
-            {composerOpen ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setComposerOpen(false);
-                  resetComposer();
-                }}
-                className="inline-flex items-center gap-1.5 px-5 min-h-[44px] rounded-[14px] lg-glass-control text-[#525866] text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-                Cancel
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleOpenNewLoan}
-                className="inline-flex items-center gap-1.5 px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" strokeWidth={2.5} />
-                Add loan
-              </button>
-            )}
-          </div>
-
-          {/* Guided Progressive Composer */}
-          <AnimatePresence initial={false}>
-            {composerOpen && (
-              <motion.form
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
-                onSubmit={handleSubmitLoan}
-                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-5"
-              >
-                {/* STEP 1: Select Borrower (Friends Logo) + Loan Name */}
-                <div className="space-y-3">
+        {/* Compact Inline Add / Edit Loan Composer */}
+        <AnimatePresence initial={false}>
+          {composerOpen && (
+            <motion.form
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18 }}
+              onSubmit={handleSubmitLoan}
+              className="overflow-hidden border-b border-slate-200/80 bg-slate-50/75"
+            >
+              <div className="p-3.5 sm:p-4 space-y-3">
+                {/* Borrower Chips */}
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold uppercase tracking-[0.08em] text-slate-600">
-                      1. Select Borrower (Friends)
+                    <label className="text-[11px] font-semibold text-slate-600">
+                      {editingLoanId ? 'Edit · Borrower' : 'Borrower'}
                     </label>
                     <button
                       type="button"
                       onClick={() => setFriendModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-white hover:bg-[#F0F9FF] border border-slate-200 hover:border-[#31b5ff]/50 text-[#0284C7] text-xs font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
                     >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      New Friend
+                      <UserPlus className="w-3 h-3" />
+                      <span>New Friend</span>
                     </button>
                   </div>
 
                   {friends.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-5 text-center space-y-2.5">
-                      <p className="text-xs font-medium text-slate-600">
-                        No friends added yet. Add a friend to pick their avatar as the borrower.
-                      </p>
+                    <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-500">No friends yet</span>
                       <button
                         type="button"
                         onClick={() => setFriendModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-4 min-h-[42px] rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white text-xs font-semibold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
                       >
-                        <UserPlus className="w-4 h-4" />
-                        Add First Friend
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Add Friend</span>
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                       {sortedFriends.map((friend) => {
                         const active = borrowerFriendId === friend.id;
                         return (
@@ -1006,14 +960,14 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                             key={friend.id}
                             type="button"
                             onClick={() => handleSelectFriend(friend)}
-                            className={`shrink-0 min-w-[84px] max-w-[108px] px-2.5 py-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                            className={`shrink-0 px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 transition-all cursor-pointer ${
                               active
-                                ? 'bg-[#E0F4FF] border-[#31b5ff] ring-2 ring-[#31b5ff]/30 text-slate-900'
+                                ? 'bg-[#E0F4FF] border-[#31b5ff] ring-1 ring-[#31b5ff]/30 text-slate-900'
                                 : 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
                             }`}
                           >
-                            <FunnyHumanAvatar logoId={friend.logoId} className="w-10 h-10" />
-                            <span className="text-[11px] font-semibold truncate w-full text-center">
+                            <FunnyHumanAvatar logoId={friend.logoId} className="w-6 h-6 shrink-0" />
+                            <span className="text-xs font-semibold whitespace-nowrap max-w-[100px] truncate">
                               {friend.name}
                             </span>
                           </button>
@@ -1021,65 +975,64 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                       })}
                     </div>
                   )}
+                </div>
 
-                  {/* Loan / Borrower Name */}
+                {/* Label, Amount & Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
                   <div>
                     <label
                       htmlFor="business-loan-name"
-                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1"
                     >
-                      Loan Name / Label
+                      Name
                     </label>
                     <input
                       id="business-loan-name"
                       type="text"
-                      placeholder="e.g., Juan — Cash Loan or Gadget Installment"
+                      placeholder="Loan name"
                       value={loanName}
                       onChange={(e) => {
                         setLoanName(e.target.value);
                         setFormError(null);
                       }}
-                      className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
                     />
                   </div>
-                </div>
 
-                {/* STEP 2: Amount & Happening Date Side-by-Side */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="business-loan-amount"
-                      className="block text-xs font-bold uppercase tracking-[0.08em] text-slate-600 mb-1.5"
-                    >
-                      2. Amount (₱)
-                    </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm font-bold text-slate-400">
-                        ₱
-                      </span>
-                      <input
-                        id="business-loan-amount"
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="0.00"
-                        value={amountStr}
-                        onChange={(e) => {
-                          setAmountStr(e.target.value);
-                          setFormError(null);
-                        }}
-                        className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
-                      />
+                  <div className="grid grid-cols-2 sm:contents gap-2">
+                    <div>
+                      <label
+                        htmlFor="business-loan-amount"
+                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      >
+                        Amount (₱)
+                      </label>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-slate-400">
+                          ₱
+                        </span>
+                        <input
+                          id="business-loan-amount"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          value={amountStr}
+                          onChange={(e) => {
+                            setAmountStr(e.target.value);
+                            setFormError(null);
+                          }}
+                          className="w-full h-10 pl-7 pr-2.5 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <label
-                      htmlFor="business-loan-date"
-                      className="block text-xs font-bold uppercase tracking-[0.08em] text-slate-600 mb-1.5"
-                    >
-                      Happening Date
-                    </label>
-                    <div className="relative">
+                    <div>
+                      <label
+                        htmlFor="business-loan-date"
+                        className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      >
+                        Date
+                      </label>
                       <input
                         id="business-loan-date"
                         type="date"
@@ -1088,26 +1041,26 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                           setHappeningDate(e.target.value);
                           setFormError(null);
                         }}
-                        className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm text-slate-800 focus:outline-none focus:border-[#31b5ff]"
+                        className="w-full h-10 px-2.5 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-[#31b5ff]"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* STEP 3: Real-Time Available Credit Cards & Loan/Debt Apps (Revealed once Amount > 0) */}
+                {/* Card / App Selector (Revealed once Amount > 0) */}
                 <AnimatePresence initial={false}>
                   {showCreditSources && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.22 }}
+                      transition={{ duration: 0.18 }}
                       className="overflow-hidden"
                     >
-                      <div className="space-y-2.5 pt-1">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs font-bold uppercase tracking-[0.08em] text-slate-600">
-                            3. Select Credit Card or Loan App (Real-Time Available Limit)
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Card / App
                           </span>
                           <div className="flex items-center gap-2">
                             <button
@@ -1115,7 +1068,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                               onClick={() => onOpenCardsModal(null)}
                               className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
                             >
-                              + Credit Card
+                              + Card
                             </button>
                             <span className="text-slate-300">·</span>
                             <button
@@ -1123,37 +1076,35 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                               onClick={() => setDebtAppModalOpen(true)}
                               className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer"
                             >
-                              + Loan App
+                              + App
                             </button>
                           </div>
                         </div>
 
                         {creditSourceOptions.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2.5">
-                            <p className="text-xs text-slate-600">
-                              No Credit Cards or Loan/Debt Apps configured yet. Add one to fund this loan.
-                            </p>
-                            <div className="flex items-center justify-center gap-2 flex-wrap">
+                          <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2.5 flex items-center justify-between gap-2">
+                            <span className="text-xs text-slate-500">No cards or loan apps</span>
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => onOpenCardsModal(null)}
-                                className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white text-xs font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#31b5ff] text-white text-xs font-semibold cursor-pointer"
                               >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                Add Credit Card
+                                <CreditCard className="w-3 h-3" />
+                                <span>Card</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setDebtAppModalOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
                               >
-                                <Wallet className="w-3.5 h-3.5" />
-                                Add Loan App
+                                <Wallet className="w-3 h-3" />
+                                <span>App</span>
                               </button>
                             </div>
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                             {creditSourceOptions.map((opt) => {
                               const isSelected =
                                 fundingSourceKind === opt.kind && fundingSourceId === opt.id;
@@ -1179,39 +1130,44 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                                     }
                                     setFormError(null);
                                   }}
-                                  className={`w-full text-left rounded-xl border p-2.5 transition-all cursor-pointer ${
+                                  className={`w-full text-left rounded-xl border p-2 transition-all cursor-pointer ${
                                     isSelected
-                                      ? 'bg-[#F0F9FF] border-[#31b5ff] ring-2 ring-[#31b5ff]/25'
+                                      ? 'bg-[#F0F9FF] border-[#31b5ff] ring-1 ring-[#31b5ff]/30'
                                       : 'bg-white border-slate-200 hover:border-slate-300'
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 min-w-0">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <div className="flex items-center gap-1.5 min-w-0">
                                       {opt.card ? (
                                         <MiniCardArtwork
                                           presetId={opt.card.presetId}
-                                          className="w-8 h-5 shrink-0"
+                                          className="w-7 h-4.5 shrink-0"
                                         />
                                       ) : opt.app ? (
-                                        <UserAppLogo app={opt.app} sizeClass="w-7 h-7" textClass="text-[10px] font-bold" />
+                                        <UserAppLogo
+                                          app={opt.app}
+                                          sizeClass="w-6 h-6"
+                                          textClass="text-[9px] font-bold"
+                                        />
                                       ) : null}
                                       <p className="text-xs font-bold text-slate-900 truncate">
                                         {opt.name}
                                       </p>
                                       {opt.isBest && (
-                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-bold uppercase tracking-wide shrink-0">
-                                          Best
+                                        <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                                          · Best
                                         </span>
                                       )}
                                     </div>
                                     {isSelected && (
-                                      <span className="w-5 h-5 rounded-full bg-[#31b5ff] text-white flex items-center justify-center shrink-0">
-                                        <Check className="w-3 h-3" strokeWidth={2.8} />
-                                      </span>
+                                      <Check
+                                        className="w-3.5 h-3.5 text-[#0284C7] shrink-0"
+                                        strokeWidth={2.8}
+                                      />
                                     )}
                                   </div>
 
-                                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] tabular-nums">
+                                  <div className="mt-1 flex items-center justify-between gap-2 text-[10px] tabular-nums">
                                     <span
                                       className={`font-semibold ${
                                         opt.interestPct > 0 ? 'text-amber-700' : 'text-emerald-700'
@@ -1219,13 +1175,13 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                                     >
                                       {formatCardInterestLabel(opt.interestPct)}
                                     </span>
-                                    <span className="text-slate-600 font-medium truncate">
+                                    <span className="text-slate-500 truncate">
                                       Due {formatShortDueDate(opt.dueDate)}
                                       {opt.daysUntilDue > 0 ? ` (${opt.daysUntilDue}d)` : ''}
                                     </span>
                                   </div>
 
-                                  <div className="mt-1 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                                  <div className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
                                     <span className="font-bold text-slate-800">
                                       {formatPeso(opt.availableCredit)}
                                     </span>
@@ -1256,29 +1212,24 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                   )}
                 </AnimatePresence>
 
-                {/* STEP 4: Card Interest (%), My Profit Interest (%), Terms & Live Preview */}
+                {/* Card %, Profit %, Terms & Compact Schedule Preview */}
                 <AnimatePresence initial={false}>
                   {showInterestAndTerms && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.22 }}
+                      transition={{ duration: 0.18 }}
                       className="overflow-hidden"
                     >
-                      <div className="space-y-4 pt-1">
-                        <span className="block text-xs font-bold uppercase tracking-[0.08em] text-slate-600">
-                          4. Card Interest, Your Profit Interest &amp; Terms
-                        </span>
-
-                        {/* Single-lane 3-column inputs */}
-                        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-3 gap-2">
                           <div>
                             <label
                               htmlFor="business-card-interest"
                               className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                             >
-                              Card Interest (%)
+                              Card %
                             </label>
                             <div className="relative">
                               <input
@@ -1288,9 +1239,9 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                                 placeholder="0"
                                 value={cardInterestStr}
                                 onChange={(e) => setCardInterestStr(e.target.value)}
-                                className="w-full h-11 pl-3 pr-7 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                                className="w-full h-10 pl-2.5 pr-6 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
                               />
-                              <Percent className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                              <Percent className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
                             </div>
                           </div>
 
@@ -1299,7 +1250,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                               htmlFor="business-profit-interest"
                               className="block text-[11px] font-semibold text-[#15803D] mb-1 truncate"
                             >
-                              My Profit Interest (%)
+                              Profit %
                             </label>
                             <div className="relative">
                               <input
@@ -1309,9 +1260,9 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                                 placeholder="0"
                                 value={profitInterestStr}
                                 onChange={(e) => setProfitInterestStr(e.target.value)}
-                                className="w-full h-11 pl-3 pr-7 rounded-xl bg-emerald-50/50 border border-emerald-300/80 font-mono tabular-nums text-sm font-semibold text-emerald-900 placeholder:text-emerald-400 focus:outline-none focus:border-emerald-500"
+                                className="w-full h-10 pl-2.5 pr-6 rounded-xl bg-emerald-50/50 border border-emerald-300/80 font-mono tabular-nums text-sm font-semibold text-emerald-900 placeholder:text-emerald-400 focus:outline-none focus:border-emerald-500"
                               />
-                              <Percent className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-emerald-500" />
+                              <Percent className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-emerald-500" />
                             </div>
                           </div>
 
@@ -1320,7 +1271,7 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                               htmlFor="business-loan-terms"
                               className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                             >
-                              Terms (Months)
+                              Terms
                             </label>
                             <input
                               id="business-loan-terms"
@@ -1331,64 +1282,58 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                               placeholder="1"
                               value={termsStr}
                               onChange={(e) => setTermsStr(e.target.value)}
-                              className="w-full h-11 px-3 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
+                              className="w-full h-10 px-2.5 rounded-xl bg-white border border-slate-200 font-mono tabular-nums text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#31b5ff]"
                             />
                           </div>
                         </div>
 
-                        {/* Live Reflection & Profit Preview */}
                         {liveSchedule && (
                           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
                             <div className="grid grid-cols-3 divide-x divide-slate-200/80 border-b border-slate-200/80">
-                              <div className="p-3">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                  Borrower Pays / Mo
+                              <div className="px-2.5 py-2">
+                                <p className="text-[10px] font-medium text-slate-400 truncate">
+                                  In / mo
                                 </p>
-                                <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-[#0284C7]">
+                                <p className="font-mono tabular-nums text-xs font-bold text-[#0284C7] truncate">
                                   +{formatPeso(liveSchedule.items[0]?.inflowAmount ?? 0)}
                                 </p>
-                                <p className="text-[10px] text-slate-400">1 day before due</p>
                               </div>
 
-                              <div className="p-3">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                  Card Outflow / Mo
+                              <div className="px-2.5 py-2">
+                                <p className="text-[10px] font-medium text-slate-400 truncate">
+                                  Out / mo
                                 </p>
-                                <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-[#ff0000]">
+                                <p className="font-mono tabular-nums text-xs font-bold text-[#ff0000] truncate">
                                   −{formatPeso(liveSchedule.items[0]?.outflowAmount ?? 0)}
                                 </p>
-                                <p className="text-[10px] text-slate-400">On card due date</p>
                               </div>
 
-                              <div className="p-3 bg-emerald-50/40">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-                                  Total Net Profit
+                              <div className="px-2.5 py-2 bg-emerald-50/40">
+                                <p className="text-[10px] font-medium text-emerald-700 truncate">
+                                  Profit
                                 </p>
-                                <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-[#16A34A]">
+                                <p className="font-mono tabular-nums text-xs font-bold text-[#16A34A] truncate">
                                   +{formatPeso(liveSchedule.totalProfit)}
-                                </p>
-                                <p className="text-[10px] text-emerald-700/80">
-                                  +{formatPeso(liveSchedule.monthlyProfitInterest)}/mo
                                 </p>
                               </div>
                             </div>
 
-                            <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                            <div className="max-h-32 overflow-y-auto divide-y divide-slate-100">
                               {liveSchedule.items.map((item) => (
                                 <div
                                   key={item.termIndex}
-                                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]"
+                                  className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
                                 >
-                                  <span className="font-mono text-slate-400 shrink-0">
-                                    #{item.termIndex}/{liveSchedule.terms}
+                                  <span className="text-slate-400 shrink-0">
+                                    {item.termIndex}/{liveSchedule.terms}
                                   </span>
-                                  <div className="flex items-center gap-3 flex-wrap justify-end font-mono tabular-nums">
-                                    <span className="text-[#0284C7] inline-flex items-center gap-1">
+                                  <div className="flex items-center gap-2.5 justify-end">
+                                    <span className="text-[#0284C7] inline-flex items-center gap-0.5">
                                       <ArrowDownLeft className="w-3 h-3 shrink-0" />
                                       {formatShortDueDate(item.borrowerPayDate)} +
                                       {formatPeso(item.inflowAmount)}
                                     </span>
-                                    <span className="text-[#ff0000] inline-flex items-center gap-1">
+                                    <span className="text-[#ff0000] inline-flex items-center gap-0.5">
                                       <ArrowUpRight className="w-3 h-3 shrink-0" />
                                       {formatShortDueDate(item.dueDate)} −
                                       {formatPeso(item.outflowAmount)}
@@ -1405,276 +1350,103 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
                 </AnimatePresence>
 
                 {formError && (
-                  <div className="flex items-center gap-2 text-xs text-[#ff0000] bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  <div className="flex items-center gap-2 text-xs text-[#ff0000] bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{formError}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setComposerOpen(false);
                       resetComposer();
                     }}
-                    className="px-5 min-h-[44px] rounded-[14px] lg-glass-control text-sm font-semibold text-[#525866] cursor-pointer"
+                    className="px-4 min-h-[38px] rounded-xl lg-glass-control text-xs font-semibold text-[#525866] cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold cursor-pointer"
+                    className="px-5 min-h-[38px] rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
                   >
-                    {editingLoanId ? 'Update loan & sync' : 'Save loan & sync'}
+                    {editingLoanId ? 'Update' : 'Save'}
                   </button>
                 </div>
-              </motion.form>
-            )}
-          </AnimatePresence>
-
-          {/* Saved Loans Ledger List */}
-          {businessLoans.length === 0 ? (
-            !composerOpen && (
-              <div className="rounded-2xl lg-card border-dashed px-6 py-10 text-center">
-                <div className="mx-auto w-12 h-12 rounded-2xl bg-[rgba(49,181,255,0.12)] text-[#31b5ff] flex items-center justify-center">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <h3 className="mt-3 text-base font-semibold tracking-[-0.02em] text-[#525866]">
-                  Start your loan business ledger
-                </h3>
-                <p className="mt-1 text-sm text-[#808796] max-w-md mx-auto">
-                  Select a friend as borrower, enter the amount and happening date, choose any
-                  credit card or loan app with live credit limit, and set card &amp; profit interest.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleOpenNewLoan}
-                  className="mt-4 inline-flex items-center gap-1.5 px-6 py-3 min-h-[44px] rounded-full lg-btn-primary text-sm font-semibold cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" strokeWidth={2.5} />
-                  Add first loan transaction
-                </button>
               </div>
-            )
-          ) : (
-            <div className="space-y-3">
-              {businessLoans.map((loan) => {
-                const friend = friends.find((f) => f.id === loan.borrowerFriendId);
-                const source = resolveFundingSource(
-                  loan.fundingSourceKind,
-                  loan.fundingSourceId,
-                  cards,
-                  apps
-                );
-                const schedule = computeBusinessLoanSchedule({
-                  principalAmount: loan.principalAmount,
-                  happeningDate: loan.happeningDate,
-                  cardInterestPct: loan.cardInterestPct,
-                  profitInterestPct: loan.profitInterestPct,
-                  terms: loan.terms,
-                  source,
-                });
-                const isExpanded = expandedLoanId === loan.id;
-                const firstItem = schedule.items[0];
-
-                return (
-                  <div
-                    key={loan.id}
-                    className={`rounded-2xl border transition-colors ${
-                      isEnabled
-                        ? 'bg-white border-slate-200/90'
-                        : 'bg-slate-50/70 border-slate-200/70 opacity-85'
-                    }`}
-                  >
-                    <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <FunnyHumanAvatar
-                          logoId={friend?.logoId}
-                          className="w-11 h-11 shrink-0"
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
-                              {loan.name}
-                            </p>
-                            {source?.kind === 'card' && (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
-                                <MiniCardArtwork
-                                  presetId={source.card.presetId}
-                                  className="w-7 h-4.5"
-                                />
-                                <span>{source.card.name}</span>
-                              </span>
-                            )}
-                            {source?.kind === 'app' && (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
-                                <UserAppLogo app={source.app} sizeClass="w-5 h-5" textClass="text-[8px] font-bold" />
-                                <span>{source.app.name}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono tabular-nums font-semibold text-slate-700">
-                              {formatPeso(loan.principalAmount)}
-                            </span>
-                            <span>·</span>
-                            <span>
-                              {loan.terms} {loan.terms === 1 ? 'term' : 'terms'}
-                            </span>
-                            <span>·</span>
-                            <span className="font-mono tabular-nums">
-                              Card {loan.cardInterestPct}%
-                            </span>
-                            <span>+</span>
-                            <span className="font-mono tabular-nums font-semibold text-[#16A34A]">
-                              Profit {loan.profitInterestPct}%
-                            </span>
-                            <span>·</span>
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                              <Calendar className="w-3 h-3 text-slate-400" />
-                              {formatShortDueDate(loan.happeningDate)}
-                            </span>
-                          </p>
-
-                          {firstItem && (
-                            <div className="flex items-center gap-3 flex-wrap text-[11px] font-mono tabular-nums">
-                              <span className="text-[#0284C7] font-semibold">
-                                Inflow +{formatPeso(firstItem.inflowAmount)}/mo (
-                                {formatShortDueDate(firstItem.borrowerPayDate)})
-                              </span>
-                              <span className="text-[#ff0000] font-semibold">
-                                Outflow −{formatPeso(firstItem.outflowAmount)}/mo (
-                                {formatShortDueDate(firstItem.dueDate)})
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                        <div className="text-left sm:text-right mr-1">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            Net Profit
-                          </p>
-                          <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-[#16A34A]">
-                            +{formatPeso(schedule.totalProfit)}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedLoanId(isExpanded ? null : loan.id)
-                            }
-                            aria-expanded={isExpanded}
-                            className="inline-flex items-center gap-1 px-2.5 min-h-[38px] rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 transition-colors cursor-pointer"
-                          >
-                            <span>Schedule</span>
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 transition-transform ${
-                                isExpanded ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Edit ${loan.name}`}
-                            onClick={() => handleEditLoan(loan)}
-                            className="w-9 h-9 rounded-xl text-slate-400 hover:text-[#0284C7] hover:bg-[#E0F4FF]/70 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Delete ${loan.name}`}
-                            onClick={() => setPendingDeleteLoan(loan)}
-                            className="w-9 h-9 rounded-xl text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Expandable Full Installment Schedule */}
-                    <AnimatePresence initial={false}>
-                      {isExpanded && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.2 }}
-                          className="overflow-hidden border-t border-slate-200/80 bg-slate-50/70"
-                        >
-                          <div className="divide-y divide-slate-200/60">
-                            {schedule.items.map((item) => {
-                              const inStatus = txStatusById.get(
-                                `bl_cf_in_${loan.id}_${item.termIndex}`
-                              );
-                              const outStatus = txStatusById.get(
-                                `bl_cf_out_${loan.id}_${item.termIndex}`
-                              );
-
-                              return (
-                                <div
-                                  key={item.termIndex}
-                                  className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                                >
-                                  <div className="flex items-center gap-2 text-slate-500">
-                                    <span className="font-mono font-bold text-slate-700">
-                                      Term {item.termIndex}/{schedule.terms}
-                                    </span>
-                                    <span className="font-mono tabular-nums text-[11px]">
-                                      Principal {formatPeso(item.principal)}
-                                      {item.cardInterest > 0
-                                        ? ` + Card ${formatPeso(item.cardInterest)}`
-                                        : ''}
-                                      {item.profitInterest > 0
-                                        ? ` + Profit ${formatPeso(item.profitInterest)}`
-                                        : ''}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-4 flex-wrap font-mono tabular-nums">
-                                    <span className="inline-flex items-center gap-1 text-[#0284C7] font-semibold">
-                                      <ArrowDownLeft className="w-3.5 h-3.5" />
-                                      {formatShortDueDate(item.borrowerPayDate)} +
-                                      {formatPeso(item.inflowAmount)}
-                                      {isEnabled && inStatus === 'confirmed' && (
-                                        <span className="text-[10px]" title="Confirmed in Cashflow">
-                                          ✅
-                                        </span>
-                                      )}
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 text-[#ff0000] font-semibold">
-                                      <ArrowUpRight className="w-3.5 h-3.5" />
-                                      {formatShortDueDate(item.dueDate)} −
-                                      {formatPeso(item.outflowAmount)}
-                                      {isEnabled && outStatus === 'confirmed' && (
-                                        <span className="text-[10px]" title="Paid in Cashflow">
-                                          ✅
-                                        </span>
-                                      )}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-            </div>
+            </motion.form>
           )}
-        </div>
+        </AnimatePresence>
+
+        {/* Compact Saved Loans List */}
+        {businessLoans.length === 0 ? (
+          !composerOpen && (
+            <div className="px-4 py-6 text-center flex flex-col items-center gap-2">
+              <p className="text-xs font-medium text-slate-400">No loans yet</p>
+              <button
+                type="button"
+                onClick={handleOpenNewLoan}
+                className="inline-flex items-center gap-1 px-4 min-h-[36px] rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <span>Add loan</span>
+              </button>
+            </div>
+          )
+        ) : (
+          <div className={`divide-y divide-slate-100/90 ${!isEnabled ? 'opacity-75' : ''}`}>
+            {businessLoans.map((loan) => {
+              const friend = friends.find((f) => f.id === loan.borrowerFriendId);
+              const source = resolveFundingSource(
+                loan.fundingSourceKind,
+                loan.fundingSourceId,
+                cards,
+                apps
+              );
+              const schedule = computeBusinessLoanSchedule({
+                principalAmount: loan.principalAmount,
+                happeningDate: loan.happeningDate,
+                cardInterestPct: loan.cardInterestPct,
+                profitInterestPct: loan.profitInterestPct,
+                terms: loan.terms,
+                source,
+              });
+
+              return (
+                <button
+                  key={loan.id}
+                  type="button"
+                  onClick={() => setSelectedLoanId(loan.id)}
+                  className="w-full px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/60 active:bg-white/80 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <FunnyHumanAvatar
+                      logoId={friend?.logoId}
+                      className="w-8 h-8 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                        {loan.name}
+                      </p>
+                      <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
+                        <span className="font-semibold text-slate-700">
+                          {formatPeso(loan.principalAmount)}
+                        </span>
+                        {' · '}
+                        {loan.terms}m
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-[#16A34A] whitespace-nowrap shrink-0">
+                    +{formatPeso(schedule.totalProfit)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
       )}
 
@@ -2125,6 +1897,184 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
         }}
       />
 
+      {/* Loan Detail Floating Window (Details, Schedule, Edit & Delete) */}
+      <AnimatePresence>
+        {selectedLoanDetail && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedLoanId(null)}
+              className="absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedLoanDetail.loan.name}
+              className="relative z-10 w-full sm:max-w-md max-h-[85vh] flex flex-col rounded-t-[26px] sm:rounded-[24px] bg-white border border-slate-200/90 shadow-2xl overflow-hidden"
+            >
+              <div className="sm:hidden w-10 h-1 bg-slate-200 rounded-full mx-auto mt-2.5 shrink-0" />
+
+              {/* Header */}
+              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FunnyHumanAvatar
+                    logoId={selectedLoanDetail.friend?.logoId}
+                    className="w-9 h-9 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
+                      {selectedLoanDetail.loan.name}
+                    </h3>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
+                      {selectedLoanDetail.source?.kind === 'card' && (
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <MiniCardArtwork
+                            presetId={selectedLoanDetail.source.card.presetId}
+                            className="w-5 h-3.5 shrink-0"
+                          />
+                          <span>{selectedLoanDetail.source.card.name}</span>
+                        </span>
+                      )}
+                      {selectedLoanDetail.source?.kind === 'app' && (
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <UserAppLogo
+                            app={selectedLoanDetail.source.app}
+                            sizeClass="w-4 h-4"
+                            textClass="text-[7px] font-bold"
+                          />
+                          <span>{selectedLoanDetail.source.app.name}</span>
+                        </span>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {formatShortDueDate(selectedLoanDetail.loan.happeningDate)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Close loan details"
+                  onClick={() => setSelectedLoanId(null)}
+                  className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Compact Metrics Strip */}
+              <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 bg-slate-50/60 shrink-0">
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[10px] font-medium text-slate-400">Principal</p>
+                  <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-slate-900 truncate">
+                    {formatPeso(selectedLoanDetail.loan.principalAmount)}
+                  </p>
+                </div>
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[10px] font-medium text-slate-400">Profit</p>
+                  <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-[#16A34A] truncate">
+                    +{formatPeso(selectedLoanDetail.schedule.totalProfit)}
+                  </p>
+                </div>
+                <div className="px-3.5 py-2.5 min-w-0">
+                  <p className="text-[10px] font-medium text-slate-400">Terms · Rate</p>
+                  <p className="mt-0.5 font-mono tabular-nums text-xs sm:text-sm font-bold text-slate-800 truncate">
+                    {selectedLoanDetail.loan.terms}m
+                    {selectedLoanDetail.loan.cardInterestPct > 0 ||
+                    selectedLoanDetail.loan.profitInterestPct > 0
+                      ? ` · ${selectedLoanDetail.loan.cardInterestPct}%+${selectedLoanDetail.loan.profitInterestPct}%`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Scrollable Installment Schedule */}
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                {selectedLoanDetail.schedule.items.map((item) => {
+                  const inStatus = txStatusById.get(
+                    `bl_cf_in_${selectedLoanDetail.loan.id}_${item.termIndex}`
+                  );
+                  const outStatus = txStatusById.get(
+                    `bl_cf_out_${selectedLoanDetail.loan.id}_${item.termIndex}`
+                  );
+
+                  return (
+                    <div
+                      key={item.termIndex}
+                      className="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono tabular-nums"
+                    >
+                      <span className="font-semibold text-slate-400 shrink-0">
+                        {item.termIndex}/{selectedLoanDetail.schedule.terms}
+                      </span>
+
+                      <div className="flex items-center gap-3 flex-wrap justify-end">
+                        <span className="inline-flex items-center gap-0.5 text-[#0284C7] font-semibold">
+                          <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                          {formatShortDueDate(item.borrowerPayDate)} +
+                          {formatPeso(item.inflowAmount)}
+                          {isEnabled && inStatus === 'confirmed' && (
+                            <Check
+                              className="w-3 h-3 text-emerald-600 ml-0.5"
+                              strokeWidth={2.8}
+                              aria-label="Confirmed"
+                            />
+                          )}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 text-[#ff0000] font-semibold">
+                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                          {formatShortDueDate(item.dueDate)} −
+                          {formatPeso(item.outflowAmount)}
+                          {isEnabled && outStatus === 'confirmed' && (
+                            <Check
+                              className="w-3 h-3 text-emerald-600 ml-0.5"
+                              strokeWidth={2.8}
+                              aria-label="Paid"
+                            />
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Footer Actions: Edit & Delete */}
+              <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteLoan(selectedLoanDetail.loan)}
+                  className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-xl bg-rose-50 hover:bg-rose-100 text-[#ff0000] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedLoanDetail.loan;
+                    setSelectedLoanId(null);
+                    handleEditLoan(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 min-h-[38px] rounded-full lg-btn-primary text-xs font-semibold cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Confirm Delete Loan Modal */}
       <ConfirmDeleteModal
         isOpen={pendingDeleteLoan !== null}
@@ -2150,6 +2100,9 @@ export const BusinessWorkspace: React.FC<BusinessWorkspaceProps> = ({
             if (editingLoanId === pendingDeleteLoan.id) {
               setComposerOpen(false);
               resetComposer();
+            }
+            if (selectedLoanId === pendingDeleteLoan.id) {
+              setSelectedLoanId(null);
             }
           }
           setPendingDeleteLoan(null);

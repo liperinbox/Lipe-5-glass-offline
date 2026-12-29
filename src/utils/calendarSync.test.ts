@@ -7,6 +7,7 @@ import {
   buildMonthCalendarGrid,
   formatEventTime12h,
   formatReadableCalendarDate,
+  sortEventsByNearest,
   syncCalendarTransactions,
 } from './calendarSync';
 
@@ -172,5 +173,21 @@ describe('calendarSync utilities', () => {
     assert.equal(day.events[0].id, 'e1'); // sorted by time ascending
     assert.equal(day.totalInflow, 10000);
     assert.equal(day.totalOutflow, 450); // hidden row excluded
+  });
+
+  it('orders events nearest upcoming first, then most recent past events below', () => {
+    const events: CalendarEvent[] = [
+      { id: 'far', date: '2027-02-10', title: 'Trip', amount: 12000, createdAt: 1 },
+      { id: 'old-past', date: '2026-11-05', title: 'Old Dinner', amount: 1000, createdAt: 2 },
+      { id: 'near', date: '2026-12-28', title: 'Birthday', amount: 3000, createdAt: 3 },
+      { id: 'recent-past', date: '2026-12-20', title: 'Party', amount: 2500, createdAt: 4 },
+      { id: 'today', date: '2026-12-26', title: 'Meetup', amount: 500, createdAt: 5 },
+    ];
+
+    const sorted = sortEventsByNearest(events, '2026-12-26');
+    assert.deepEqual(
+      sorted.map((e) => e.id),
+      ['today', 'near', 'far', 'recent-past', 'old-past']
+    );
   });
 });

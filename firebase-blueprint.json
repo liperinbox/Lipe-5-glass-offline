@@ -324,6 +324,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "deficitBankTxId": {
+          "type": "string",
+          "description": "Optional DeficitBankTransaction ID linking a synced Deficit Bank withdrawal inflow.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "serverCreatedAt": {
           "type": "string",
           "format": "date-time",
@@ -1285,6 +1292,10 @@
           "type": "array",
           "description": "Bounded list of recorded POS sales (max 500)."
         },
+        "catalog": {
+          "type": "array",
+          "description": "Bounded persistent catalog of previously added sell business items (max 500), kept on record even at 0 stock."
+        },
         "createdAt": {
           "type": "number",
           "description": "Client creation timestamp in milliseconds."
@@ -1364,7 +1375,11 @@
         },
         "amount": {
           "type": "number",
-          "description": "Non-negative Cashflow amount when reflected."
+          "description": "Non-negative Cashflow amount / event budget."
+        },
+        "savedAmount": {
+          "type": "number",
+          "description": "Non-negative piggy bank amount saved toward this event."
         },
         "sourceKind": {
           "type": "string",
@@ -1470,6 +1485,128 @@
         "serverCreatedAt",
         "updatedAt"
       ]
+    },
+    "TimeMachinePlan": {
+      "title": "TimeMachinePlan",
+      "description": "User-owned planned action logged while simulating changes inside Time Machine, toggleable into real time.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Plan document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actionType": {
+          "type": "string",
+          "description": "Category of the planned user action.",
+          "enum": [
+            "add_tx",
+            "edit_tx",
+            "delete_tx",
+            "add_loan",
+            "card_charge",
+            "card_payment",
+            "deficit_bank",
+            "calendar_event",
+            "business_loan",
+            "sell_business",
+            "update_balance",
+            "other"
+          ]
+        },
+        "actionLabel": {
+          "type": "string",
+          "description": "Concise label describing what the user did.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "description": "Primary title of the planned item.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed plain-English description of the planned change.",
+          "maxLength": 2000
+        },
+        "date": {
+          "type": "string",
+          "description": "Primary assigned date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "timeMachineDate": {
+          "type": "string",
+          "description": "Time Machine calendar date when the plan was logged.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "amount": {
+          "type": "number",
+          "description": "Non-negative Philippine Peso amount associated with the plan."
+        },
+        "txType": {
+          "type": "string",
+          "description": "Optional cashflow direction.",
+          "enum": ["inflow", "outflow"]
+        },
+        "activated": {
+          "type": "boolean",
+          "description": "Whether the plan is currently activated in real time."
+        },
+        "activatedAt": {
+          "type": "number",
+          "description": "Client timestamp in milliseconds when activated."
+        },
+        "patchJson": {
+          "type": "string",
+          "description": "Serialized structured JSON diff patch for applying and reverting the plan.",
+          "maxLength": 100000
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "id",
+        "actionType",
+        "actionLabel",
+        "title",
+        "description",
+        "date",
+        "timeMachineDate",
+        "amount",
+        "activated",
+        "patchJson",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1528,6 +1665,10 @@
     "/users/{userId}/deficitBankTransactions/{deficitTxId}": {
       "schema": { "$ref": "#/entities/DeficitBankTransaction" },
       "description": "User-owned isolated Deficit Bank transactions."
+    },
+    "/users/{userId}/timeMachinePlans/{planId}": {
+      "schema": { "$ref": "#/entities/TimeMachinePlan" },
+      "description": "User-owned Time Machine planned actions logged during simulation and toggleable into real time."
     },
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },

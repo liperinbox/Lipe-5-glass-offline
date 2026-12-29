@@ -299,3 +299,26 @@ export function syncCalendarTransactions(state: LedgerState, todayKey: string): 
     transactions: nextTransactions,
   };
 }
+
+/**
+ * Orders events so the top row is always the nearest upcoming/today event
+ * (`date >= todayKey` ascending), followed by past events (`date < todayKey` descending).
+ */
+export function sortEventsByNearest(
+  events: readonly CalendarEvent[],
+  todayKey: string
+): CalendarEvent[] {
+  const safeToday = isValidDateKey(todayKey) ? todayKey : '2026-01-01';
+  return [...events].sort((a, b) => {
+    const aUpcoming = a.date >= safeToday;
+    const bUpcoming = b.date >= safeToday;
+    if (aUpcoming !== bUpcoming) return aUpcoming ? -1 : 1;
+    if (aUpcoming) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    } else {
+      if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+    }
+    return a.createdAt - b.createdAt;
+  });
+}
+

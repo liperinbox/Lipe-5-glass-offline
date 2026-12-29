@@ -4,8 +4,10 @@ import {
   AlertCircle,
   Banknote,
   Check,
+  ChevronRight,
   CreditCard,
   Landmark,
+  Pencil,
   Plus,
   Tag,
   Trash2,
@@ -45,6 +47,7 @@ import {
 import { FriendModal } from './FriendModal';
 import { CardLimitSummaryWidget, RealisticCard3D } from './RealisticCard3D';
 import { UpcomingRepaymentsSheet } from './UpcomingRepaymentsSheet';
+import { UpcomingRestorationSheet } from './UpcomingRestorationSheet';
 
 export interface FundedBankOption {
   bank: UserApp;
@@ -55,6 +58,7 @@ interface FinanceCreditCardViewProps {
   card: UserCard;
   metrics: IsolatedCreditCardMetrics;
   cardLoans: FinanceLoanItem[];
+  upcomingRepaymentLoans?: FinanceLoanItem[];
   todayKey: string;
   cashflowTransactions?: Transaction[];
   hiddenIds?: Set<string>;
@@ -118,7 +122,10 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   card,
   metrics,
   cardLoans,
+  upcomingRepaymentLoans,
   todayKey,
+  cashflowTransactions,
+  hiddenIds,
   apps,
   categories,
   friends,
@@ -172,13 +179,49 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingDeleteEntry, setPendingDeleteEntry] = useState<FinanceBankTransaction | null>(null);
+  const [unbilledModalOpen, setUnbilledModalOpen] = useState(false);
 
   const chargeAmountRef = useRef<HTMLInputElement | null>(null);
   const paymentAmountRef = useRef<HTMLInputElement | null>(null);
 
+  const cashflowTxById = useMemo(
+    () => new Map((cashflowTransactions ?? []).map((t) => [t.id, t])),
+    [cashflowTransactions]
+  );
+
+  const unbilledEntries = useMemo(() => {
+    const resolveEffectiveDue = (entry: FinanceBankTransaction): string => {
+      const linked = entry.linkedCashflowTxId
+        ? cashflowTxById.get(entry.linkedCashflowTxId)
+        : undefined;
+      return linked?.date ?? entry.dueDate ?? computeCreditCardChargeDueDate(card, entry.date);
+    };
+    return metrics.entries
+      .filter((entry) => metrics.entryStatusMap.get(entry.id) === 'unbilled')
+      .sort((a, b) => {
+        const aDue = resolveEffectiveDue(a);
+        const bDue = resolveEffectiveDue(b);
+        if (aDue !== bDue) return aDue.localeCompare(bDue);
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return a.createdAt - b.createdAt;
+      });
+  }, [metrics.entries, metrics.entryStatusMap, cashflowTxById, card]);
+
+  useEffect(() => {
+    if (!unbilledModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !pendingDeleteEntry) {
+        setUnbilledModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [unbilledModalOpen, pendingDeleteEntry]);
+
   // Reset composer when switching between credit cards
   useEffect(() => {
     setComposerMode(null);
+    setUnbilledModalOpen(false);
     setEditingEntryId(null);
     setEditingGroupId(null);
     setChargeKind(defaultChargeKind);
@@ -666,15 +709,23 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
             </p>
           </div>
 
-          <div className="p-4 sm:p-5">
-            <p className="text-xs font-semibold text-slate-500">Unbilled</p>
+          <button
+            type="button"
+            onClick={() => setUnbilledModalOpen(true)}
+            aria-label={`View ${unbilledEntries.length} unbilled transactions`}
+            className="p-4 sm:p-5 text-left hover:bg-slate-50/80 active:bg-slate-100/70 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#31b5ff]/50"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <p className="text-xs font-semibold text-slate-500">Unbilled</p>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+            </div>
             <p className="mt-1.5 font-mono tabular-nums text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
               {formatPeso(metrics.unbilledCycleBalance)}
             </p>
             <p className="mt-1 text-[11px] text-slate-400 truncate">
               Open cycle · Cuts {formatOrdinalDay(cycleEndDay)}
             </p>
-          </div>
+          </button>
         </div>
       </section>
 
@@ -1411,12 +1462,21 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
 
         <UpcomingRepaymentsSheet
           variant="cards"
-          loans={cardLoans}
+          loans={upcomingRepaymentLoans ?? cardLoans}
           todayKey={todayKey}
           onEditLoan={handleEditLoanInsideCard}
           onDeleteLoan={onDeleteLoan}
           showAll
           compact
+          hideCardSourceName
+        />
+
+        <UpcomingRestorationSheet
+          cards={[card]}
+          financeTransactions={metrics.entries}
+          cashflowTransactions={cashflowTransactions}
+          todayKey={todayKey}
+          hiddenIds={hiddenIds}
           hideCardSourceName
         />
       </div>
@@ -1495,6 +1555,179 @@ export const FinanceCreditCardView: React.FC<FinanceCreditCardViewProps> = ({
           setQuickAddModalKind(null);
         }}
       />
+
+      {/* Unbilled Transactions Window (Edit & Delete) */}
+      <AnimatePresence>
+        {unbilledModalOpen && (
+          <motion.div
+            key="cc-unbilled-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cc-unbilled-modal-title"
+            onClick={() => setUnbilledModalOpen(false)}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-xs"
+          >
+            <motion.div
+              key="cc-unbilled-modal-sheet"
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-[28px] sm:rounded-[24px] lg-sheet overflow-hidden"
+            >
+              <div className="sm:hidden w-10 h-1 bg-[rgba(130,138,152,0.22)] rounded-full mx-auto mt-3 shrink-0" />
+
+              {/* Header */}
+              <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[rgba(130,138,152,0.14)] shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h2
+                      id="cc-unbilled-modal-title"
+                      className="text-sm sm:text-base font-semibold tracking-[-0.02em] text-[#18181B] truncate"
+                    >
+                      Unbilled · {card.name}
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-xs font-mono tabular-nums font-semibold text-slate-500">
+                    {formatPeso(metrics.unbilledCycleBalance)} · {unbilledEntries.length}{' '}
+                    {unbilledEntries.length === 1 ? 'transaction' : 'transactions'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Close unbilled transactions"
+                  onClick={() => setUnbilledModalOpen(false)}
+                  className="w-9 h-9 rounded-full lg-glass-control flex items-center justify-center text-[#808796] hover:text-[#18181B] cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Unbilled Transactions List */}
+              <div className="flex-1 overflow-y-auto">
+                {unbilledEntries.length === 0 ? (
+                  <div className="px-5 py-10 text-center">
+                    <p className="text-xs font-medium text-[#808796]">
+                      No unbilled transactions
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-slate-100/90">
+                    {unbilledEntries.map((entry) => {
+                      const linkedTx = entry.linkedCashflowTxId
+                        ? cashflowTxById.get(entry.linkedCashflowTxId)
+                        : undefined;
+                      const effectiveDue =
+                        linkedTx?.date ??
+                        entry.dueDate ??
+                        computeCreditCardChargeDueDate(card, entry.date);
+                      const label =
+                        entry.note?.trim() || entry.category || 'Card Charge';
+                      const termBadge =
+                        entry.installmentTerms &&
+                        entry.installmentTerms > 1 &&
+                        entry.installmentIndex
+                          ? `${entry.installmentIndex}/${entry.installmentTerms}`
+                          : null;
+                      const isBusinessSynced = Boolean(
+                        entry.businessLoanId || entry.sellBusinessId || entry.sellBatchId
+                      );
+
+                      return (
+                        <li
+                          key={entry.id}
+                          className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+                              {label}
+                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-400">
+                              <span>Due {formatShortDueDate(effectiveDue, true)}</span>
+                              {entry.date !== effectiveDue && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatShortDueDate(entry.date)}</span>
+                                </>
+                              )}
+                              {termBadge && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{termBadge}</span>
+                                </>
+                              )}
+                              {entry.isCashLoan && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-sans font-medium text-[#0284C7]">
+                                    Cash Loan
+                                  </span>
+                                </>
+                              )}
+                              {isBusinessSynced && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-sans font-medium text-[#A16207]">
+                                    Business
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-slate-900 mr-1.5 whitespace-nowrap">
+                              {formatPeso(Math.abs(entry.delta))}
+                            </span>
+
+                            {!isBusinessSynced && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-label={`Edit ${label}`}
+                                  onClick={() => {
+                                    setUnbilledModalOpen(false);
+                                    handleStartEditEntry(entry);
+                                    window.setTimeout(() => {
+                                      chargeAmountRef.current?.scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'center',
+                                      });
+                                      chargeAmountRef.current?.focus();
+                                    }, 120);
+                                  }}
+                                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#0284C7] hover:bg-[#E0F4FF]/70 transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  aria-label={`Delete ${label}`}
+                                  onClick={() => setPendingDeleteEntry(entry)}
+                                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#ff0000] hover:bg-rose-50 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Confirm Delete Card Cashflow Entry */}
       <ConfirmDeleteModal

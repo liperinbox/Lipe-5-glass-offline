@@ -3,9 +3,12 @@ import {
   AppWindow,
   ArrowLeft,
   ArrowUpDown,
+  Banknote,
   CalendarClock,
   Check,
   ChevronDown,
+  CreditCard,
+  Layers,
   Plus,
   Tag,
   Users,
@@ -26,6 +29,7 @@ import {
 } from '../types/ledger';
 import {
   MiniCardArtwork,
+  computeAvailableCreditByUsageMode,
   computeDebitCardMetrics,
   computeIsolatedCreditCardMetrics,
 } from '../utils/cardManagement';
@@ -46,9 +50,16 @@ import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { UserAppLogo } from '../utils/phAppsCatalog';
 import { computeTotalBusinessProfit } from '../utils/businessProfit';
 import {
+  computeBusinessOnlyDebt,
+  computeFinancePersonalDebt,
+} from '../utils/financeDebt';
+import { buildAllUpcomingRepaymentLoans } from '../utils/financeLoans';
+import {
   DeficitBankCashflowView,
   DeficitBankGreenCard,
 } from './DeficitBankPanel';
+import { UpcomingRepaymentsSheet } from './UpcomingRepaymentsSheet';
+import { UpcomingRestorationSheet } from './UpcomingRestorationSheet';
 
 type PayableSortMode = 'default' | 'nearest' | 'lowest';
 type DebtModalView = 'payables' | 'deficit-bank';
@@ -60,6 +71,7 @@ interface HomeDashboardProps {
   unpaidDebtCount: number;
   unpaidOutflows: Transaction[];
   lowestPoint?: LowestBalanceInfo | null;
+  nearestDeficitPoint?: LowestBalanceInfo | null;
   apps: UserApp[];
   categories: UserCategory[];
   friends: UserFriend[];
@@ -114,6 +126,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   unpaidDebtCount: _unpaidDebtCount,
   unpaidOutflows,
   lowestPoint = null,
+  nearestDeficitPoint = null,
   apps,
   categories,
   friends,
@@ -173,6 +186,92 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const todayKey = todayKeyProp || getTodayDateKey();
 
+  const financeTransactions = ledgerState?.financeTransactions ?? [];
+  const transactions = ledgerState?.transactions ?? [];
+  const businessLoans = ledgerState?.businessLoans ?? [];
+  const sellBusinesses = ledgerState?.sellBusinesses ?? [];
+  const businessLoanEnabled = ledgerState?.businessLoanEnabled !== false;
+
+  const creditCards = useMemo(
+    () => cards.filter((c) => c.kind === 'credit'),
+    [cards]
+  );
+
+  const availableCreditBreakdown = useMemo(
+    () =>
+      computeAvailableCreditByUsageMode(
+        creditCards,
+        financeTransactions,
+        todayKey,
+        transactions,
+        hiddenIds
+      ),
+    [creditCards, financeTransactions, todayKey, transactions, hiddenIds]
+  );
+
+  const personalDebtSummary = useMemo(
+    () =>
+      computeFinancePersonalDebt({
+        cards,
+        apps,
+        transactions,
+        financeTransactions,
+        todayKey,
+        hiddenIds,
+      }),
+    [cards, apps, transactions, financeTransactions, todayKey, hiddenIds]
+  );
+
+  const businessDebtSummary = useMemo(
+    () =>
+      computeBusinessOnlyDebt({
+        businessLoans,
+        businessLoanEnabled,
+        cards,
+        apps,
+        transactions,
+        financeTransactions,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      businessLoans,
+      businessLoanEnabled,
+      cards,
+      apps,
+      transactions,
+      financeTransactions,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
+  const allUpcomingRepaymentLoans = useMemo(
+    () =>
+      buildAllUpcomingRepaymentLoans({
+        cards,
+        apps,
+        friends,
+        transactions,
+        financeTransactions,
+        businessLoans,
+        sellBusinesses,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      cards,
+      apps,
+      friends,
+      transactions,
+      financeTransactions,
+      businessLoans,
+      sellBusinesses,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
   const homeDeckEntries = useMemo<DeckCardEntry[]>(() => {
     if (cards.length === 0) return [];
     const financeTxs = ledgerState?.financeTransactions ?? [];
@@ -219,6 +318,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (!lowestPoint || !lowestPoint.date || lowestPoint.date <= todayKey) return null;
     return lowestPoint;
   }, [lowestPoint, todayKey]);
+
+  const futureNearestDeficitPoint = useMemo(() => {
+    if (
+      !nearestDeficitPoint ||
+      !nearestDeficitPoint.date ||
+      nearestDeficitPoint.date <= todayKey ||
+      nearestDeficitPoint.balance >= 0
+    ) {
+      return null;
+    }
+    return nearestDeficitPoint;
+  }, [nearestDeficitPoint, todayKey]);
 
   const priorityRanked = useMemo(() => {
     const asComputedRows: ComputedTransactionRow[] = futureOutflows.map((t) => ({
@@ -483,6 +594,222 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         )}
       </section>
 
+      {/* Mirrored Financial Records Overview (Live Copies from Finance, Business & Payables) */}
+      <section aria-label="Financial Records" className="space-y-4">
+        <div className="home-widget-box rounded-[28px] p-4 sm:p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-2 px-0.5">
+            <h2
+              className="text-[17px] sm:text-[19px] font-semibold tracking-[-0.015em]"
+              style={{ color: '#18181B' }}
+            >
+              Financial Records
+            </h2>
+            <span className="text-[11px] font-medium text-[#71717A] tabular-nums">
+              {availableCreditBreakdown.allCards.length}{' '}
+              {availableCreditBreakdown.allCards.length === 1 ? 'credit card' : 'credit cards'}
+            </span>
+          </div>
+
+          {/* Row 1: Available Credit (Finance Credits) & Business Profit */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 items-stretch">
+            <div
+              aria-label="Available Credit"
+              className="home-sky-widget h-full rounded-[20px] px-3.5 sm:px-4 py-3 sm:py-3.5 min-h-[88px] flex flex-col justify-between gap-1.5 text-white text-left"
+            >
+              <span className="text-[11.5px] sm:text-xs font-medium text-white/90 truncate">
+                Available Credit
+              </span>
+              <p className="tabular-nums text-[17px] sm:text-[22px] font-semibold tracking-[-0.02em] text-white leading-tight truncate">
+                {formatPeso(availableCreditBreakdown.totalAvailableCredit)}
+              </p>
+              {availableCreditBreakdown.totalCreditLimit > 0 ? (
+                <span className="text-[10.5px] font-medium text-white/80 tabular-nums truncate">
+                  Limit {formatPeso(availableCreditBreakdown.totalCreditLimit)}
+                </span>
+              ) : (
+                <span className="h-1" aria-hidden="true" />
+              )}
+            </div>
+
+            <div
+              aria-label="Business Profit"
+              className="h-full rounded-[20px] bg-gradient-to-br from-[#DCFCE7] via-[#BBF7D0] to-[#86EFAC] border border-[#86EFAC] text-[#14532D] px-3.5 sm:px-4 py-3 sm:py-3.5 min-h-[88px] flex flex-col justify-between gap-1.5 shadow-[0_10px_24px_-12px_rgba(22,163,74,0.22)] text-left"
+            >
+              <span className="text-[11.5px] sm:text-xs font-semibold text-[#166534] truncate">
+                Business Profit
+              </span>
+              <p
+                className={`tabular-nums text-[17px] sm:text-[22px] font-semibold tracking-[-0.02em] leading-tight truncate ${
+                  totalBusinessProfit < 0 ? 'text-[#DC2626]' : 'text-[#14532D]'
+                }`}
+              >
+                {totalBusinessProfit > 0
+                  ? `+${formatPeso(totalBusinessProfit)}`
+                  : totalBusinessProfit < 0
+                    ? `−${formatPeso(Math.abs(totalBusinessProfit))}`
+                    : formatPeso(0)}
+              </p>
+              <span className="text-[10.5px] font-medium text-[#166534]/80 truncate">
+                Loan &amp; Sell
+              </span>
+            </div>
+          </div>
+
+          {/* Row 2: Credit / Cash / Both Available Credit Breakdown */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <div className="rounded-[18px] bg-slate-50/90 border border-slate-200/75 p-3 sm:p-3.5 text-left">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-[#0369A1]">
+                  Credit
+                </span>
+                <CreditCard className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+              </div>
+              <p className="mt-1.5 tabular-nums text-[13.5px] sm:text-[16px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                {formatPeso(availableCreditBreakdown.credit.total)}
+              </p>
+              <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                {availableCreditBreakdown.credit.cards.length}{' '}
+                {availableCreditBreakdown.credit.cards.length === 1 ? 'card' : 'cards'}
+              </p>
+            </div>
+
+            <div className="rounded-[18px] bg-slate-50/90 border border-slate-200/75 p-3 sm:p-3.5 text-left">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-emerald-700">
+                  Cash
+                </span>
+                <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              </div>
+              <p className="mt-1.5 tabular-nums text-[13.5px] sm:text-[16px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                {formatPeso(availableCreditBreakdown.cash.total)}
+              </p>
+              <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                {availableCreditBreakdown.cash.cards.length}{' '}
+                {availableCreditBreakdown.cash.cards.length === 1 ? 'card' : 'cards'}
+              </p>
+            </div>
+
+            <div className="rounded-[18px] bg-slate-50/90 border border-slate-200/75 p-3 sm:p-3.5 text-left">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-violet-700">
+                  Both
+                </span>
+                <Layers className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+              </div>
+              <p className="mt-1.5 tabular-nums text-[13.5px] sm:text-[16px] font-bold tracking-[-0.02em] text-slate-900 truncate">
+                {formatPeso(availableCreditBreakdown.both.total)}
+              </p>
+              <p className="mt-0.5 text-[10px] font-medium text-slate-500 truncate">
+                {availableCreditBreakdown.both.cards.length}{' '}
+                {availableCreditBreakdown.both.cards.length === 1 ? 'card' : 'cards'}
+              </p>
+            </div>
+          </div>
+
+          {/* Row 3: Highest Deficit & Personal/Business Debt Split */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSortMenuOpen(false);
+                setSortMode('default');
+                setDebtModalView('payables');
+                setDebtModalOpen(true);
+              }}
+              className="rounded-[18px] bg-red-50/70 hover:bg-red-50 border border-red-100 px-3.5 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[#B91C1C]">
+                  Highest Deficit
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 tabular-nums shrink-0">
+                  {futureLowestPoint && futureLowestPoint.balance < 0
+                    ? formatShortDueDate(futureLowestPoint.date, true)
+                    : 'Future'}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p
+                  className={`tabular-nums text-[17px] sm:text-[20px] font-bold tracking-[-0.02em] leading-tight truncate ${
+                    futureLowestPoint && futureLowestPoint.balance < 0
+                      ? 'text-[#FF0000]'
+                      : 'text-emerald-600'
+                  }`}
+                >
+                  {futureLowestPoint && futureLowestPoint.balance < 0
+                    ? formatPeso(futureLowestPoint.balance)
+                    : 'No deficit'}
+                </p>
+                {futureLowestPoint && futureLowestPoint.balance < 0 && (
+                  <span className="text-[11px] text-slate-500 truncate max-w-[48%] text-right">
+                    {futureLowestPoint.label}
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <div className="rounded-[18px] bg-slate-50/90 border border-slate-200/75 px-3.5 py-3 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="font-semibold text-slate-700">Debt Breakdown</span>
+                <span className="text-[10.5px] font-medium text-slate-400">Personal · Business</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium text-slate-500 truncate">
+                    Personal Debt
+                  </span>
+                  <span className="block tabular-nums text-[14.5px] sm:text-[16px] font-bold text-[#FF0000] truncate">
+                    {formatPeso(personalDebtSummary.totalDebt)}
+                  </span>
+                </div>
+                <div className="min-w-0 border-l border-slate-200/80 pl-2.5">
+                  <span className="block text-[10px] font-medium text-slate-500 truncate">
+                    Business Debt
+                  </span>
+                  <span className="block tabular-nums text-[14.5px] sm:text-[16px] font-bold text-[#FF0000] truncate">
+                    {formatPeso(businessDebtSummary.totalDebt)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 4: Deficit Bank Copy (Interactive — opens Deficit Bank cashflow modal) */}
+          <DeficitBankGreenCard
+            transactions={deficitBankTransactions}
+            lowestPoint={futureLowestPoint}
+            nearestDeficitPoint={futureNearestDeficitPoint}
+            businessProfit={totalBusinessProfit}
+            interactive
+            onOpenCashflow={(actionType = 'inflow') => {
+              setDeficitBankInitialType(actionType);
+              setSortMenuOpen(false);
+              setDebtModalView('deficit-bank');
+              setDebtModalOpen(true);
+            }}
+          />
+        </div>
+
+        {/* Copy: All Upcoming Repayments (Top 1 pinned to nearest card due) */}
+        <UpcomingRepaymentsSheet
+          variant="all"
+          loans={allUpcomingRepaymentLoans}
+          todayKey={todayKey}
+          showAll
+          prioritizeNearestCardDue
+        />
+
+        {/* Copy: Upcoming Restoration (Credit Cards & Cash Loan 2-page sheet) */}
+        <UpcomingRestorationSheet
+          cards={cards}
+          financeTransactions={financeTransactions}
+          cashflowTransactions={transactions}
+          todayKey={todayKey}
+          hiddenIds={hiddenIds}
+          onSelectCard={onOpenCard}
+        />
+      </section>
+
       {/* Future Payables Liquid Glass Modal */}
       {debtModalOpen && (
         <div
@@ -596,6 +923,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <DeficitBankCashflowView
                 transactions={deficitBankTransactions}
                 lowestPoint={futureLowestPoint}
+                nearestDeficitPoint={futureNearestDeficitPoint}
                 businessProfit={totalBusinessProfit}
                 todayKey={todayKey}
                 initialType={deficitBankInitialType}
@@ -612,6 +940,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <DeficitBankGreenCard
                     transactions={deficitBankTransactions}
                     lowestPoint={futureLowestPoint}
+                    nearestDeficitPoint={futureNearestDeficitPoint}
                     businessProfit={totalBusinessProfit}
                     interactive
                     onOpenCashflow={(actionType = 'inflow') => {

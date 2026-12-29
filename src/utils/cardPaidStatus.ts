@@ -15,7 +15,10 @@ export function buildMainCashflowIndex(
   for (const tx of cashflowTransactions) {
     byId.set(tx.id, tx);
     if (tx.linkedFinanceTxId) {
-      byLinkedFinanceId.set(tx.linkedFinanceTxId, tx);
+      const existing = byLinkedFinanceId.get(tx.linkedFinanceTxId);
+      if (!existing || (existing.type !== 'outflow' && tx.type === 'outflow')) {
+        byLinkedFinanceId.set(tx.linkedFinanceTxId, tx);
+      }
     }
   }
 

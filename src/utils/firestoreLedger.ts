@@ -28,6 +28,7 @@ import type {
   LedgerState,
   SalaryConfig,
   SellBusinessRecord,
+  TimeMachinePlan,
   Transaction,
   UserApp,
   UserCard,
@@ -456,6 +457,7 @@ export function subscribeToUserLedger(
   let friendList: UserFriend[] = [];
   let calendarEventList: CalendarEvent[] = [];
   let deficitTxList: DeficitBankTransaction[] = [];
+  let timeMachinePlanList: TimeMachinePlan[] = [];
   let cardList: UserCard[] = [];
   let automationList: AutomationRule[] = [];
   let financeTxList: FinanceBankTransaction[] = [];
@@ -471,6 +473,7 @@ export function subscribeToUserLedger(
     friend: false,
     calendarEvent: false,
     deficitTx: false,
+    timeMachinePlan: false,
     card: !allowAdminCollections,
     automation: !allowAdminCollections,
     financeTx: !allowAdminCollections,
@@ -488,6 +491,7 @@ export function subscribeToUserLedger(
       !ready.friend ||
       !ready.calendarEvent ||
       !ready.deficitTx ||
+      !ready.timeMachinePlan ||
       !ready.card ||
       !ready.automation ||
       !ready.financeTx ||
@@ -523,6 +527,7 @@ export function subscribeToUserLedger(
       friends: friendList,
       calendarEvents: calendarEventList,
       deficitBankTransactions: deficitTxList,
+      timeMachinePlans: timeMachinePlanList,
       cards: cardList,
       automations: automationList,
       financeTransactions: financeTxList,
@@ -695,6 +700,35 @@ export function subscribeToUserLedger(
     }
   );
 
+  const plansPath = `users/${userId}/timeMachinePlans`;
+  const unsubPlans = onSnapshot(
+    query(
+      collection(db, 'users', userId, 'timeMachinePlans'),
+      where('userId', '==', userId),
+      limit(500)
+    ),
+    (snapshot) => {
+      timeMachinePlanList = snapshot.docs
+        .map((d) => d.data() as TimeMachinePlan)
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      ready.timeMachinePlan = true;
+      emitIfReady();
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        timeMachinePlanList = [];
+        ready.timeMachinePlan = true;
+        emitIfReady();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, plansPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+
   let unsubCards: (() => void) | null = null;
   let unsubAutomations: (() => void) | null = null;
   let unsubFinanceTxs: (() => void) | null = null;
@@ -840,6 +874,7 @@ export function subscribeToUserLedger(
     unsubFriends();
     unsubCalendar();
     unsubDeficit();
+    unsubPlans();
     if (unsubCards) unsubCards();
     if (unsubAutomations) unsubAutomations();
     if (unsubFinanceTxs) unsubFinanceTxs();
@@ -890,6 +925,7 @@ export async function loadUserLedgerOnce(userId: string): Promise<{
     friendList,
     calendarEventList,
     deficitTxList,
+    timeMachinePlanList,
     cardList,
     automationList,
     financeTxList,
@@ -903,6 +939,7 @@ export async function loadUserLedgerOnce(userId: string): Promise<{
     safeList<UserFriend>('friends', 500),
     safeList<CalendarEvent>('calendarEvents', 1000, true),
     safeList<DeficitBankTransaction>('deficitBankTransactions', 1000, true),
+    safeList<TimeMachinePlan>('timeMachinePlans', 500, true),
     allowAdminCollections ? safeList<UserCard>('cards', 200, true) : Promise.resolve([]),
     allowAdminCollections ? safeList<AutomationRule>('automations', 200, true) : Promise.resolve([]),
     allowAdminCollections
@@ -942,6 +979,7 @@ export async function loadUserLedgerOnce(userId: string): Promise<{
     friends: friendList,
     calendarEvents: calendarEventList,
     deficitBankTransactions: deficitTxList,
+    timeMachinePlans: timeMachinePlanList,
     cards: cardList,
     automations: automationList,
     financeTransactions: financeTxList,
@@ -1056,6 +1094,9 @@ function buildTransactionCreateDoc(userId: string, tx: Transaction) {
       : {}),
     ...(tx.calendarEventId && VALID_ID_REGEX.test(tx.calendarEventId)
       ? { calendarEventId: tx.calendarEventId }
+      : {}),
+    ...(tx.deficitBankTxId && VALID_ID_REGEX.test(tx.deficitBankTxId)
+      ? { deficitBankTxId: tx.deficitBankTxId }
       : {}),
     serverCreatedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1244,6 +1285,13 @@ function buildTransactionUpdateDoc(prevTx: Transaction, nextTx: Transaction) {
       : undefined;
   if (calendarEventId) payload.calendarEventId = calendarEventId;
   else if (prevTx.calendarEventId !== undefined) payload.calendarEventId = deleteField();
+
+  const deficitBankTxId =
+    nextTx.deficitBankTxId && VALID_ID_REGEX.test(nextTx.deficitBankTxId)
+      ? nextTx.deficitBankTxId
+      : undefined;
+  if (deficitBankTxId) payload.deficitBankTxId = deficitBankTxId;
+  else if (prevTx.deficitBankTxId !== undefined) payload.deficitBankTxId = deleteField();
 
   return payload;
 }
@@ -2067,12 +2115,16 @@ function buildSellBusinessCreateDoc(userId: string, biz: SellBusinessRecord) {
   const sales = Array.isArray(biz.sales)
     ? stripUndefinedDeep(biz.sales.slice(0, 500))
     : undefined;
+  const catalog = Array.isArray(biz.catalog)
+    ? stripUndefinedDeep(biz.catalog.slice(0, 500))
+    : undefined;
   return {
     userId,
     id: ensureValidId(biz.id),
     name: (biz.name.trim() || 'Sell Business').slice(0, 120),
     batches,
     ...(sales && sales.length > 0 ? { sales } : {}),
+    ...(catalog && catalog.length > 0 ? { catalog } : {}),
     createdAt: Number.isFinite(biz.createdAt) && biz.createdAt >= 0 ? biz.createdAt : Date.now(),
     serverCreatedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -2086,6 +2138,9 @@ function buildSellBusinessUpdateDoc(prevBiz: SellBusinessRecord, nextBiz: SellBu
   const sales = Array.isArray(nextBiz.sales)
     ? stripUndefinedDeep(nextBiz.sales.slice(0, 500))
     : undefined;
+  const catalog = Array.isArray(nextBiz.catalog)
+    ? stripUndefinedDeep(nextBiz.catalog.slice(0, 500))
+    : undefined;
   const payload: Record<string, unknown | FieldValue> = {
     name: (nextBiz.name.trim() || 'Sell Business').slice(0, 120),
     batches,
@@ -2095,6 +2150,11 @@ function buildSellBusinessUpdateDoc(prevBiz: SellBusinessRecord, nextBiz: SellBu
     payload.sales = sales;
   } else if (prevBiz.sales !== undefined) {
     payload.sales = deleteField();
+  }
+  if (catalog && catalog.length > 0) {
+    payload.catalog = catalog;
+  } else if (prevBiz.catalog !== undefined) {
+    payload.catalog = deleteField();
   }
   return payload;
 }
@@ -2115,6 +2175,10 @@ function buildCalendarEventCreateDoc(userId: string, ev: CalendarEvent) {
     typeof ev.amount === 'number' && Number.isFinite(ev.amount) && ev.amount >= 0
       ? ev.amount
       : undefined;
+  const savedAmount =
+    typeof ev.savedAmount === 'number' && Number.isFinite(ev.savedAmount) && ev.savedAmount >= 0
+      ? Math.round(ev.savedAmount * 100) / 100
+      : undefined;
   return {
     userId,
     id: ensureValidId(ev.id),
@@ -2125,6 +2189,7 @@ function buildCalendarEventCreateDoc(userId: string, ev: CalendarEvent) {
     ...(ev.reflectInCashflow === true ? { reflectInCashflow: true } : {}),
     ...(txType ? { txType } : {}),
     ...(amount !== undefined ? { amount } : {}),
+    ...(savedAmount !== undefined ? { savedAmount } : {}),
     ...(sourceKind && sourceId ? { sourceKind, sourceId } : {}),
     createdAt: Number.isFinite(ev.createdAt) && ev.createdAt >= 0 ? ev.createdAt : Date.now(),
     serverCreatedAt: serverTimestamp(),
@@ -2149,6 +2214,12 @@ function buildCalendarEventUpdateDoc(prevEv: CalendarEvent, nextEv: CalendarEven
     typeof nextEv.amount === 'number' && Number.isFinite(nextEv.amount) && nextEv.amount >= 0
       ? nextEv.amount
       : undefined;
+  const savedAmount =
+    typeof nextEv.savedAmount === 'number' &&
+    Number.isFinite(nextEv.savedAmount) &&
+    nextEv.savedAmount >= 0
+      ? Math.round(nextEv.savedAmount * 100) / 100
+      : undefined;
 
   const payload: Record<string, unknown | FieldValue> = {
     date: isValidDateKey(nextEv.date) ? nextEv.date : '1970-01-01',
@@ -2170,6 +2241,9 @@ function buildCalendarEventUpdateDoc(prevEv: CalendarEvent, nextEv: CalendarEven
 
   if (amount !== undefined) payload.amount = amount;
   else if (prevEv.amount !== undefined) payload.amount = deleteField();
+
+  if (savedAmount !== undefined) payload.savedAmount = savedAmount;
+  else if (prevEv.savedAmount !== undefined) payload.savedAmount = deleteField();
 
   if (sourceKind && sourceId) {
     payload.sourceKind = sourceKind;
@@ -2204,6 +2278,50 @@ function buildDeficitBankTxUpdateDoc(dtx: DeficitBankTransaction) {
     description: (dtx.description.trim() || 'Deficit Bank').slice(0, 200),
     updatedAt: serverTimestamp(),
   };
+}
+
+function buildTimeMachinePlanCreateDoc(userId: string, plan: TimeMachinePlan) {
+  return {
+    userId,
+    id: ensureValidId(plan.id),
+    actionType: plan.actionType || 'other',
+    actionLabel: (plan.actionLabel.trim() || 'Planned Change').slice(0, 120),
+    title: (plan.title.trim() || 'Ledger Update').slice(0, 200),
+    description: (plan.description ?? '').trim().slice(0, 2000),
+    date: isValidDateKey(plan.date) ? plan.date : '1970-01-01',
+    timeMachineDate: isValidDateKey(plan.timeMachineDate) ? plan.timeMachineDate : '1970-01-01',
+    amount: Math.max(0, Number.isFinite(plan.amount) ? plan.amount : 0),
+    ...(plan.txType === 'inflow' || plan.txType === 'outflow' ? { txType: plan.txType } : {}),
+    activated: plan.activated === true,
+    ...(plan.activated &&
+    typeof plan.activatedAt === 'number' &&
+    Number.isFinite(plan.activatedAt) &&
+    plan.activatedAt >= 0
+      ? { activatedAt: plan.activatedAt }
+      : {}),
+    patchJson: (plan.patchJson ?? '').slice(0, 100000),
+    createdAt: Number.isFinite(plan.createdAt) && plan.createdAt >= 0 ? plan.createdAt : Date.now(),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildTimeMachinePlanUpdateDoc(prevPlan: TimeMachinePlan, nextPlan: TimeMachinePlan) {
+  const payload: Record<string, unknown> = {
+    activated: nextPlan.activated === true,
+    updatedAt: serverTimestamp(),
+  };
+  if (
+    nextPlan.activated &&
+    typeof nextPlan.activatedAt === 'number' &&
+    Number.isFinite(nextPlan.activatedAt) &&
+    nextPlan.activatedAt >= 0
+  ) {
+    payload.activatedAt = nextPlan.activatedAt;
+  } else if (prevPlan.activatedAt !== undefined) {
+    payload.activatedAt = deleteField();
+  }
+  return payload;
 }
 
 type BatchOp =
@@ -2536,6 +2654,40 @@ export async function syncLedgerChangesToFirestore(
     }
   }
 
+  // 5d. Time Machine Plans diff
+  const prevPlanMap = new Map((prevState.timeMachinePlans ?? []).map((p) => [p.id, p]));
+  const nextPlanMap = new Map((nextState.timeMachinePlans ?? []).map((p) => [p.id, p]));
+  for (const [id] of prevPlanMap) {
+    if (!nextPlanMap.has(id)) {
+      ops.push({
+        kind: 'delete',
+        ref: doc(db, 'users', userId, 'timeMachinePlans', id),
+        path: `users/${userId}/timeMachinePlans/${id}`,
+      });
+    }
+  }
+  for (const [id, nextPlan] of nextPlanMap) {
+    const prevPlan = prevPlanMap.get(id);
+    if (!prevPlan) {
+      ops.push({
+        kind: 'set',
+        ref: doc(db, 'users', userId, 'timeMachinePlans', id),
+        data: buildTimeMachinePlanCreateDoc(userId, nextPlan),
+        path: `users/${userId}/timeMachinePlans/${id}`,
+      });
+    } else if (
+      prevPlan.activated !== nextPlan.activated ||
+      prevPlan.activatedAt !== nextPlan.activatedAt
+    ) {
+      ops.push({
+        kind: 'update',
+        ref: doc(db, 'users', userId, 'timeMachinePlans', id),
+        data: buildTimeMachinePlanUpdateDoc(prevPlan, nextPlan),
+        path: `users/${userId}/timeMachinePlans/${id}`,
+      });
+    }
+  }
+
   // 6. Admin-only collections diff (requires verified whitelisted admin token)
   const canWriteAdminCollections =
     Boolean(auth.currentUser?.emailVerified) &&
@@ -2727,6 +2879,7 @@ const USER_SUBCOLLECTIONS = [
   'friends',
   'calendarEvents',
   'deficitBankTransactions',
+  'timeMachinePlans',
 ] as const;
 
 export async function deleteAllUserDataFromFirestore(

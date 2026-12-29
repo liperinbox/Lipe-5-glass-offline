@@ -71,6 +71,8 @@ export interface Transaction {
   sellBatchId?: string;
   /** Optional CalendarEvent ID linking a synced Cashflow entry to a user Calendar event */
   calendarEventId?: string;
+  /** Optional DeficitBankTransaction ID linking a synced Deficit Bank withdrawal inflow in Cashflow */
+  deficitBankTxId?: string;
 }
 
 export type CardKind = 'credit' | 'debit';
@@ -294,6 +296,10 @@ export type SellItemLogoId =
 export interface SellBusinessItem {
   id: string;
   name: string;
+  /** Optional brand name (e.g., Dior, Chanel) */
+  brand?: string;
+  /** Optional volume in milliliters (e.g., 100, 50, 7.5) */
+  volumeMl?: number;
   logoId: SellItemLogoId;
   /** Integer >= 1 */
   quantity: number;
@@ -301,6 +307,22 @@ export interface SellBusinessItem {
   retailPrice: number;
   /** Unit selling price in PHP (>= 0) */
   sellingPrice: number;
+}
+
+export interface SellBusinessCatalogItem {
+  id: string;
+  name: string;
+  /** Optional brand name */
+  brand?: string;
+  /** Optional volume in milliliters */
+  volumeMl?: number;
+  logoId: SellItemLogoId;
+  /** Last recorded unit retail/purchase cost in PHP (>= 0) */
+  retailPrice: number;
+  /** Last recorded unit selling price in PHP (>= 0) */
+  sellingPrice: number;
+  /** Timestamp when this catalog entry was last created/updated */
+  updatedAt: number;
 }
 
 export interface SellBusinessBatch {
@@ -331,6 +353,10 @@ export interface SellBusinessSale {
   itemId: string;
   /** Snapshot of item name */
   itemName: string;
+  /** Optional snapshot of item brand */
+  itemBrand?: string;
+  /** Optional snapshot of item volume in ml */
+  itemVolumeMl?: number;
   /** Snapshot of item logo */
   itemLogoId: SellItemLogoId;
   /** Integer quantity sold (>= 1) */
@@ -349,6 +375,8 @@ export interface SellBusinessRecord {
   name: string;
   batches: SellBusinessBatch[];
   sales?: SellBusinessSale[];
+  /** Persistent remembered catalog of previously added items (remains on record even with 0 stock) */
+  catalog?: SellBusinessCatalogItem[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -367,8 +395,10 @@ export interface CalendarEvent {
   reflectInCashflow?: boolean;
   /** Cashflow transaction direction when reflectInCashflow is true */
   txType?: TransactionType;
-  /** Positive Cashflow amount when reflectInCashflow is true */
+  /** Positive Cashflow amount / target budget for this event */
   amount?: number;
+  /** Amount saved in this event's piggy bank toward the budget (non-negative) */
+  savedAmount?: number;
   /** Optional primary tag kind ('app' | 'category' | 'friend') */
   sourceKind?: TransactionSourceKind;
   /** Optional primary tag entity ID matching sourceKind */
@@ -387,6 +417,46 @@ export interface DeficitBankTransaction {
   amount: number;
   /** Short label or note for this piggy bank entry */
   description: string;
+  createdAt: number;
+}
+
+export type TimeMachinePlanActionType =
+  | 'add_tx'
+  | 'edit_tx'
+  | 'delete_tx'
+  | 'add_loan'
+  | 'card_charge'
+  | 'card_payment'
+  | 'deficit_bank'
+  | 'calendar_event'
+  | 'business_loan'
+  | 'sell_business'
+  | 'update_balance'
+  | 'other';
+
+export interface TimeMachinePlan {
+  id: string;
+  actionType: TimeMachinePlanActionType;
+  /** Short action verb/category (e.g. "Added Outflow", "Card Cash Loan", "Edited Transaction") */
+  actionLabel: string;
+  /** Concise item title shown in plan row */
+  title: string;
+  /** Detailed description shown in the plan detail popup */
+  description: string;
+  /** Primary assigned date (YYYY-MM-DD) for real-time activation */
+  date: string;
+  /** Time Machine calendar date (YYYY-MM-DD) when the user logged this plan */
+  timeMachineDate: string;
+  /** Primary Philippine Peso amount associated with this action (>= 0) */
+  amount: number;
+  /** Optional cashflow direction for styling inflow vs outflow amounts */
+  txType?: TransactionType;
+  /** Whether this plan is currently activated on the real-time ledger */
+  activated: boolean;
+  /** Timestamp when activated (if activated) */
+  activatedAt?: number;
+  /** Serialized structured diff patch for deterministic real-time apply & revert */
+  patchJson: string;
   createdAt: number;
 }
 
@@ -441,6 +511,8 @@ export interface LedgerState {
   calendarEvents?: CalendarEvent[];
   /** Isolated Deficit Bank piggy-bank cashflow entries (does not affect main Cashflow) */
   deficitBankTransactions?: DeficitBankTransaction[];
+  /** Planned actions logged while simulating changes inside Time Machine */
+  timeMachinePlans?: TimeMachinePlan[];
 }
 
 export interface ComputedTransactionRow extends Transaction {

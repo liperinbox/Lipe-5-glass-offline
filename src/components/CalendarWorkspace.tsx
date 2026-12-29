@@ -319,6 +319,9 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
             amount: parsedAmount,
           }
         : {}),
+      ...(typeof editingEvent?.savedAmount === 'number' && editingEvent.savedAmount > 0
+        ? { savedAmount: editingEvent.savedAmount }
+        : {}),
       ...(sourceKind && sourceId ? { sourceKind, sourceId } : {}),
       createdAt: editingEvent?.createdAt ?? Date.now(),
       updatedAt: Date.now(),

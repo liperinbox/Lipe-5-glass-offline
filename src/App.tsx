@@ -11,6 +11,7 @@ import {
   LowestBalanceInfo,
   SalaryConfig,
   SellBusinessRecord,
+  TimeMachinePlan,
   Transaction,
   TransactionSourceKind,
   TransactionStatus,
@@ -58,6 +59,15 @@ import {
 } from './utils/cardCashflowSync';
 import { projectStateForTimeMachine } from './utils/timeMachine';
 import {
+  applyTimeMachinePlan,
+  extractTimeMachinePlanFromDiff,
+  revertTimeMachinePlan,
+} from './utils/timeMachinePlans';
+import {
+  getNearestFutureDeficitPoint,
+  syncDeficitBankTransactions,
+} from './utils/deficitBank';
+import {
   clearLedgerStorage,
   EMPTY_LEDGER_STATE,
   loadLedgerState,
@@ -80,6 +90,9 @@ import { TransactionModal } from './components/TransactionModal';
 import { LoanEditModal } from './components/LoanEditModal';
 import { AutomationModal } from './components/AutomationModal';
 import { CardsModal } from './components/CardsModal';
+import { DeficitRescueModal } from './components/DeficitRescueModal';
+import { TimeMachinePlansModal } from './components/TimeMachinePlansModal';
+import { DeficitRescueTarget } from './utils/deficitRescue';
 import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
 import { FirebaseProvider, useFirebaseAuth } from './contexts/FirebaseContext';
 import {
@@ -119,7 +132,12 @@ function hydrateLedgerState(initial: LedgerState): LedgerState {
     cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
       ? syncCalendarTransactions(cardSynced, currentToday)
       : cardSynced;
-  return autoAssignLedgerTransactions(calendarSynced);
+  const deficitBankSynced =
+    (calendarSynced.deficitBankTransactions?.length ?? 0) > 0 ||
+    calendarSynced.transactions.some((t) => Boolean(t.deficitBankTxId))
+      ? syncDeficitBankTransactions(calendarSynced, currentToday)
+      : calendarSynced;
+  return autoAssignLedgerTransactions(deficitBankSynced);
 }
 
 function hasMeaningfulLedgerData(ledger: LedgerState): boolean {
@@ -132,6 +150,8 @@ function hasMeaningfulLedgerData(ledger: LedgerState): boolean {
     (ledger.businessLoans?.length ?? 0) > 0 ||
     (ledger.sellBusinesses?.length ?? 0) > 0 ||
     (ledger.calendarEvents?.length ?? 0) > 0 ||
+    (ledger.deficitBankTransactions?.length ?? 0) > 0 ||
+    (ledger.timeMachinePlans?.length ?? 0) > 0 ||
     (ledger.apps?.length ?? 0) > 0
   );
 }
@@ -196,17 +216,23 @@ function UserLedgerWorkspace() {
   const [pendingEditBusinessLoanId, setPendingEditBusinessLoanId] = useState<string | null>(null);
   const [automationModalOpen, setAutomationModalOpen] = useState(false);
   const [focusedAutomationId, setFocusedAutomationId] = useState<string | null>(null);
+  const [deficitRescueTarget, setDeficitRescueTarget] = useState<DeficitRescueTarget | null>(null);
+  const [plansModalOpen, setPlansModalOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [cashflowNavTick, setCashflowNavTick] = useState<number>(0);
   const [realtimeTodayKey, setRealtimeTodayKey] = useState<string>(() => getTodayDateKey());
   const [timeMachineDate, setTimeMachineDate] = useState<string | null>(null);
+  const [timeMachineSandboxState, setTimeMachineSandboxState] = useState<LedgerState | null>(null);
   const todayKey = timeMachineDate ?? realtimeTodayKey;
   const isTimeMachineActive =
     timeMachineDate !== null && timeMachineDate !== realtimeTodayKey;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const latestStateRef = useRef<LedgerState>(state);
+  const latestSandboxStateRef = useRef<LedgerState | null>(null);
+  const timeMachineDateRef = useRef<string | null>(null);
+  const isTimeMachineActiveRef = useRef<boolean>(false);
   const lastSyncedStateRef = useRef<LedgerState | null>(null);
   const autoSyncEnabledRef = useRef<boolean>(false);
   const syncTimerRef = useRef<number | null>(null);
@@ -219,7 +245,13 @@ function UserLedgerWorkspace() {
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
 
-  const commitStateChange = useCallback(
+  const getActiveWorkingState = useCallback((): LedgerState => {
+    return isTimeMachineActiveRef.current && latestSandboxStateRef.current
+      ? latestSandboxStateRef.current
+      : latestStateRef.current;
+  }, []);
+
+  const commitRealtimeStateChange = useCallback(
     (updater: LedgerState | ((prev: LedgerState) => LedgerState)) => {
       const prev = latestStateRef.current;
       const next = typeof updater === 'function' ? updater(prev) : updater;
@@ -230,6 +262,32 @@ function UserLedgerWorkspace() {
       saveLedgerState(next, OFFLINE_WORKSPACE_ID);
     },
     []
+  );
+
+  const commitStateChange = useCallback(
+    (updater: LedgerState | ((prev: LedgerState) => LedgerState)) => {
+      if (!isTimeMachineActiveRef.current) {
+        commitRealtimeStateChange(updater);
+        return;
+      }
+
+      const prevSandbox = latestSandboxStateRef.current ?? latestStateRef.current;
+      const nextSandbox = typeof updater === 'function' ? updater(prevSandbox) : updater;
+      if (prevSandbox === nextSandbox) return;
+
+      latestSandboxStateRef.current = nextSandbox;
+      setTimeMachineSandboxState(nextSandbox);
+
+      const activeTmDate = timeMachineDateRef.current ?? getTodayDateKey();
+      const loggedPlan = extractTimeMachinePlanFromDiff(prevSandbox, nextSandbox, activeTmDate);
+      if (loggedPlan) {
+        commitRealtimeStateChange((prevReal) => ({
+          ...prevReal,
+          timeMachinePlans: [loggedPlan, ...(prevReal.timeMachinePlans ?? [])],
+        }));
+      }
+    },
+    [commitRealtimeStateChange]
   );
 
   // Keep most-recently-used option ordering synced with ledger activity
@@ -479,9 +537,12 @@ function UserLedgerWorkspace() {
     }
   }, [state.rootMonth, viewedMonth, todayKey]);
 
+  const activeBaseState =
+    isTimeMachineActive && timeMachineSandboxState ? timeMachineSandboxState : state;
+
   const viewState = useMemo(
-    () => projectStateForTimeMachine(state, timeMachineDate, realtimeTodayKey),
-    [state, timeMachineDate, realtimeTodayKey]
+    () => projectStateForTimeMachine(activeBaseState, timeMachineDate, realtimeTodayKey),
+    [activeBaseState, timeMachineDate, realtimeTodayKey]
   );
 
   const hiddenIds = useMemo(
@@ -498,16 +559,69 @@ function UserLedgerWorkspace() {
     if (!isValidDateKey(dateKey)) return;
     const liveToday = getTodayDateKey();
     setRealtimeTodayKey(liveToday);
-    setTimeMachineDate(dateKey === liveToday ? null : dateKey);
+    if (dateKey === liveToday) {
+      isTimeMachineActiveRef.current = false;
+      timeMachineDateRef.current = null;
+      latestSandboxStateRef.current = null;
+      setTimeMachineSandboxState(null);
+      setTimeMachineDate(null);
+    } else {
+      if (!isTimeMachineActiveRef.current || !latestSandboxStateRef.current) {
+        const snapshot = latestStateRef.current;
+        latestSandboxStateRef.current = snapshot;
+        setTimeMachineSandboxState(snapshot);
+      }
+      isTimeMachineActiveRef.current = true;
+      timeMachineDateRef.current = dateKey;
+      setTimeMachineDate(dateKey);
+    }
     setViewedMonth(dateKey.slice(0, 7));
   }, []);
 
   const handleReturnToRealtimeToday = useCallback(() => {
     const liveToday = getTodayDateKey();
     setRealtimeTodayKey(liveToday);
+    isTimeMachineActiveRef.current = false;
+    timeMachineDateRef.current = null;
+    latestSandboxStateRef.current = null;
+    setTimeMachineSandboxState(null);
     setTimeMachineDate(null);
     setViewedMonth(liveToday.slice(0, 7));
   }, []);
+
+  const handleToggleTimeMachinePlan = useCallback(
+    (plan: TimeMachinePlan, nextActivated: boolean) => {
+      const liveToday = getTodayDateKey();
+      setRealtimeTodayKey(liveToday);
+
+      commitRealtimeStateChange((prev) => {
+        const updated = nextActivated
+          ? applyTimeMachinePlan(prev, plan, liveToday)
+          : revertTimeMachinePlan(prev, plan, liveToday);
+        return hydrateLedgerState(updated);
+      });
+
+      if (isTimeMachineActiveRef.current && latestSandboxStateRef.current) {
+        const prevSandbox = latestSandboxStateRef.current;
+        const nextSandbox = nextActivated
+          ? applyTimeMachinePlan(prevSandbox, plan, liveToday)
+          : revertTimeMachinePlan(prevSandbox, plan, liveToday);
+        latestSandboxStateRef.current = nextSandbox;
+        setTimeMachineSandboxState(nextSandbox);
+      }
+    },
+    [commitRealtimeStateChange]
+  );
+
+  const handleDeleteTimeMachinePlan = useCallback(
+    (planId: string) => {
+      commitRealtimeStateChange((prev) => ({
+        ...prev,
+        timeMachinePlans: (prev.timeMachinePlans ?? []).filter((p) => p.id !== planId),
+      }));
+    },
+    [commitRealtimeStateChange]
+  );
 
   const navigateToCashflow = useCallback(() => {
     const liveToday = getTodayDateKey();
@@ -533,7 +647,7 @@ function UserLedgerWorkspace() {
     startingBalance: number;
     app: UserApp;
   }) => {
-    commitStateChange((prev) => {
+    commitRealtimeStateChange((prev) => {
       const existingApps = prev.apps ?? [];
       const alreadyHasApp = existingApps.some(
         (a) =>
@@ -596,15 +710,30 @@ function UserLedgerWorkspace() {
       cardSynced.transactions.some((t) => Boolean(t.calendarEventId))
         ? syncCalendarTransactions(cardSynced, currentToday)
         : cardSynced;
-    const assigned = autoAssignLedgerTransactions(calendarSynced);
-    commitStateChange(assigned);
+    const deficitBankSynced =
+      (calendarSynced.deficitBankTransactions?.length ?? 0) > 0 ||
+      calendarSynced.transactions.some((t) => Boolean(t.deficitBankTxId))
+        ? syncDeficitBankTransactions(calendarSynced, currentToday)
+        : calendarSynced;
+    const assigned = autoAssignLedgerTransactions(deficitBankSynced);
+    isTimeMachineActiveRef.current = false;
+    timeMachineDateRef.current = null;
+    latestSandboxStateRef.current = null;
+    setTimeMachineSandboxState(null);
+    setTimeMachineDate(null);
+    commitRealtimeStateChange(assigned);
     setViewedMonth(currentToday.slice(0, 7));
     setSelectedIds(new Set());
   };
 
   const handleResetAll = () => {
     clearLedgerStorage(OFFLINE_WORKSPACE_ID);
-    commitStateChange((prev) => ({
+    isTimeMachineActiveRef.current = false;
+    timeMachineDateRef.current = null;
+    latestSandboxStateRef.current = null;
+    setTimeMachineSandboxState(null);
+    setTimeMachineDate(null);
+    commitRealtimeStateChange((prev) => ({
       ...EMPTY_LEDGER_STATE,
       profile: prev.profile ?? { name: '' },
     }));
@@ -621,7 +750,7 @@ function UserLedgerWorkspace() {
         <OnboardingEmptyState
           existingUsername={state.profile?.username}
           onUsernameClaimed={(username) => {
-            commitStateChange((prev) => ({
+            commitRealtimeStateChange((prev) => ({
               ...prev,
               profile: {
                 ...(prev.profile ?? { name: '' }),
@@ -776,6 +905,12 @@ function UserLedgerWorkspace() {
     return lowest;
   })();
 
+  // Nearest upcoming first deficit date (strictly after todayKey)
+  const nearestFutureDeficitPoint: LowestBalanceInfo | null = getNearestFutureDeficitPoint(
+    computed.allTime?.points,
+    todayKey
+  );
+
   // Live Alerts for TopNav bell
   const allTimeRows = computed.allTime?.rows ?? [];
   const alerts = {
@@ -790,9 +925,9 @@ function UserLedgerWorkspace() {
   const paymentPriorities = rankPaymentPriorities({
     rows: allTimeRows,
     todayKey,
-    apps: state.apps ?? [],
-    categories: state.categories ?? [],
-    friends: state.friends ?? [],
+    apps: viewState.apps ?? [],
+    categories: viewState.categories ?? [],
+    friends: viewState.friends ?? [],
     cards: activeCards,
   });
 
@@ -1039,7 +1174,7 @@ function UserLedgerWorkspace() {
     // in the Cashflow table (never the happening purchase-date transaction).
     const matchedCreditCard =
       data.type === 'outflow' && data.isCardCreditCharge && data.cardId
-        ? (latestStateRef.current.cards ?? []).find(
+        ? (getActiveWorkingState().cards ?? []).find(
             (c) => c.id === data.cardId && c.kind === 'credit'
           )
         : undefined;
@@ -1362,12 +1497,15 @@ function UserLedgerWorkspace() {
   };
 
   const handleRequestEditTransaction = (tx: Transaction) => {
+    if (tx.deficitBankTxId) {
+      return;
+    }
     if (tx.automationId) {
       handleOpenAutomationForRule(tx.automationId);
       return;
     }
     if (tx.isLoan) {
-      const bundle = findConnectedLoanBundle(tx, state.transactions);
+      const bundle = findConnectedLoanBundle(tx, viewState.transactions);
       setLoanEditState({
         isOpen: true,
         loanGroupId: bundle.loanGroupId,
@@ -1382,36 +1520,38 @@ function UserLedgerWorkspace() {
   };
 
   const handleDeleteTransaction = (id: string) => {
-    const currentTarget = latestStateRef.current.transactions.find((t) => t.id === id);
-    if (!currentTarget || currentTarget.automationId) return;
+    const activeTransactions = getActiveWorkingState().transactions;
+    const currentTarget = activeTransactions.find((t) => t.id === id);
+    if (!currentTarget || currentTarget.automationId || currentTarget.deficitBankTxId) return;
     const idsToDelete = new Set<string>([id]);
     if (currentTarget.isLoan && currentTarget.type === 'inflow') {
-      const bundle = findConnectedLoanBundle(
-        currentTarget,
-        latestStateRef.current.transactions
-      );
-      if (bundle.inflowTx && !bundle.inflowTx.automationId) idsToDelete.add(bundle.inflowTx.id);
+      const bundle = findConnectedLoanBundle(currentTarget, activeTransactions);
+      if (bundle.inflowTx && !bundle.inflowTx.automationId && !bundle.inflowTx.deficitBankTxId) {
+        idsToDelete.add(bundle.inflowTx.id);
+      }
       for (const due of bundle.dueOutflows) {
-        if (!due.automationId) idsToDelete.add(due.id);
+        if (!due.automationId && !due.deficitBankTxId) idsToDelete.add(due.id);
       }
     }
 
     commitStateChange((prev) => {
       const target = prev.transactions.find((t) => t.id === id);
-      if (!target || target.automationId) return prev;
+      if (!target || target.automationId || target.deficitBankTxId) return prev;
       const prevIdsToDelete = new Set<string>(idsToDelete);
       if (target.isLoan && target.type === 'inflow') {
         const bundle = findConnectedLoanBundle(target, prev.transactions);
-        if (bundle.inflowTx && !bundle.inflowTx.automationId) prevIdsToDelete.add(bundle.inflowTx.id);
+        if (bundle.inflowTx && !bundle.inflowTx.automationId && !bundle.inflowTx.deficitBankTxId) {
+          prevIdsToDelete.add(bundle.inflowTx.id);
+        }
         for (const due of bundle.dueOutflows) {
-          if (!due.automationId) prevIdsToDelete.add(due.id);
+          if (!due.automationId && !due.deficitBankTxId) prevIdsToDelete.add(due.id);
         }
       }
 
       let nextSuppressed = prev.suppressedSalaryMonths ?? [];
       const linkedFinIdsToDelete = new Set<string>();
       for (const tx of prev.transactions) {
-        if (tx.automationId) {
+        if (tx.automationId || tx.deficitBankTxId) {
           prevIdsToDelete.delete(tx.id);
           continue;
         }
@@ -1470,15 +1610,18 @@ function UserLedgerWorkspace() {
 
   const handleDeleteSelected = () => {
     if (selectedIds.size === 0) return;
+    const activeTransactions = getActiveWorkingState().transactions;
     const idsToDelete = new Set<string>();
-    for (const t of latestStateRef.current.transactions) {
-      if (!selectedIds.has(t.id) || t.automationId) continue;
+    for (const t of activeTransactions) {
+      if (!selectedIds.has(t.id) || t.automationId || t.deficitBankTxId) continue;
       idsToDelete.add(t.id);
       if (t.isLoan && t.type === 'inflow') {
-        const bundle = findConnectedLoanBundle(t, latestStateRef.current.transactions);
-        if (bundle.inflowTx && !bundle.inflowTx.automationId) idsToDelete.add(bundle.inflowTx.id);
+        const bundle = findConnectedLoanBundle(t, activeTransactions);
+        if (bundle.inflowTx && !bundle.inflowTx.automationId && !bundle.inflowTx.deficitBankTxId) {
+          idsToDelete.add(bundle.inflowTx.id);
+        }
         for (const due of bundle.dueOutflows) {
-          if (!due.automationId) idsToDelete.add(due.id);
+          if (!due.automationId && !due.deficitBankTxId) idsToDelete.add(due.id);
         }
       }
     }
@@ -1492,15 +1635,17 @@ function UserLedgerWorkspace() {
       let nextSuppressed = prev.suppressedSalaryMonths ?? [];
       const toSuppress = new Set(nextSuppressed);
       for (const t of prev.transactions) {
-        if (t.automationId) {
+        if (t.automationId || t.deficitBankTxId) {
           prevIdsToDelete.delete(t.id);
           continue;
         }
         if (selectedIds.has(t.id) && t.isLoan && t.type === 'inflow') {
           const bundle = findConnectedLoanBundle(t, prev.transactions);
-          if (bundle.inflowTx && !bundle.inflowTx.automationId) prevIdsToDelete.add(bundle.inflowTx.id);
+          if (bundle.inflowTx && !bundle.inflowTx.automationId && !bundle.inflowTx.deficitBankTxId) {
+            prevIdsToDelete.add(bundle.inflowTx.id);
+          }
           for (const due of bundle.dueOutflows) {
-            if (!due.automationId) prevIdsToDelete.add(due.id);
+            if (!due.automationId && !due.deficitBankTxId) prevIdsToDelete.add(due.id);
           }
         }
       }
@@ -1550,7 +1695,7 @@ function UserLedgerWorkspace() {
   const handleToggleHide = (id: string) => {
     commitStateChange((prev) => {
       const target = prev.transactions.find((t) => t.id === id);
-      if (!target) return prev;
+      if (!target || target.deficitBankTxId) return prev;
 
       let targetIds = [id];
       if (target.isLoan && target.type === 'inflow') {
@@ -1622,17 +1767,21 @@ function UserLedgerWorkspace() {
   };
 
   const handleToggleHeart = (id: string) => {
-    commitStateChange((prev) => ({
-      ...prev,
-      transactions: prev.transactions.map((t) => {
-        if (t.id !== id) return t;
-        if (t.hearted) {
-          const { hearted: _removed, ...rest } = t;
-          return rest;
-        }
-        return { ...t, hearted: true };
-      }),
-    }));
+    commitStateChange((prev) => {
+      const target = prev.transactions.find((t) => t.id === id);
+      if (!target || target.deficitBankTxId) return prev;
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) => {
+          if (t.id !== id) return t;
+          if (t.hearted) {
+            const { hearted: _removed, ...rest } = t;
+            return rest;
+          }
+          return { ...t, hearted: true };
+        }),
+      };
+    });
   };
 
   // Profile & Salary Handlers (Me Tab)
@@ -1937,6 +2086,7 @@ function UserLedgerWorkspace() {
       return syncCalendarTransactions(
         {
           ...prev,
+          ...(event.reflectInCashflow ? { calendarEnabled: true } : {}),
           calendarEvents: nextEvents,
         },
         currentTodayKey
@@ -3099,10 +3249,12 @@ function UserLedgerWorkspace() {
   const handleInlineCopyTransactions = (
     sourceIdList: string[]
   ): Array<{ sourceId: string; newId: string }> => {
-    const currentTxs = latestStateRef.current.transactions;
+    const currentTxs = getActiveWorkingState().transactions;
     const rawSet = new Set(sourceIdList);
     const sourceSet = new Set(
-      currentTxs.filter((tx) => rawSet.has(tx.id) && !tx.automationId).map((tx) => tx.id)
+      currentTxs
+        .filter((tx) => rawSet.has(tx.id) && !tx.automationId && !tx.deficitBankTxId)
+        .map((tx) => tx.id)
     );
     if (sourceSet.size === 0) return [];
     const { nextTransactions, createdPairs } = duplicateTransactionsInline(currentTxs, sourceSet);
@@ -3145,10 +3297,12 @@ function UserLedgerWorkspace() {
   ): boolean => {
     if (!draggedId || !targetRowId || draggedId === targetRowId) return false;
 
-    const currentTxs = latestStateRef.current.transactions;
+    const currentTxs = getActiveWorkingState().transactions;
     const draggedTx = currentTxs.find((t) => t.id === draggedId);
     const targetTx = currentTxs.find((t) => t.id === targetRowId);
-    if (!draggedTx || !targetTx || draggedTx.automationId) return false;
+    if (!draggedTx || !targetTx || draggedTx.automationId || draggedTx.deficitBankTxId) {
+      return false;
+    }
 
     const targetDate = targetTx.date;
     const currentTodayKey = getTodayDateKey();
@@ -3171,7 +3325,9 @@ function UserLedgerWorkspace() {
     commitStateChange((prev) => {
       const prevDragged = prev.transactions.find((t) => t.id === draggedId);
       const prevTarget = prev.transactions.find((t) => t.id === targetRowId);
-      if (!prevDragged || !prevTarget || prevDragged.automationId) return prev;
+      if (!prevDragged || !prevTarget || prevDragged.automationId || prevDragged.deficitBankTxId) {
+        return prev;
+      }
 
       const destDate = prevTarget.date;
       const destMonth = destDate.slice(0, 7);
@@ -3333,7 +3489,7 @@ function UserLedgerWorkspace() {
       handleJumpToRow(found);
       return;
     }
-    const rawTx = state.transactions.find((t) => t.id === txId);
+    const rawTx = viewState.transactions.find((t) => t.id === txId);
     if (rawTx) {
       setViewedMonth(rawTx.date.slice(0, 7));
       setIsAllTime(false);
@@ -3352,7 +3508,8 @@ function UserLedgerWorkspace() {
   }) => {
     const cleanAmount = Math.round(Math.max(0, payload.amount) * 100) / 100;
     if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) return;
-    const cleanDate = isValidDateKey(payload.date) ? payload.date : getTodayDateKey();
+    const currentToday = getTodayDateKey();
+    const cleanDate = isValidDateKey(payload.date) ? payload.date : currentToday;
     const cleanDesc =
       payload.description.trim().slice(0, 200) ||
       (payload.type === 'inflow' ? 'Saved to Deficit Bank' : 'Withdrawn from Deficit Bank');
@@ -3366,10 +3523,15 @@ function UserLedgerWorkspace() {
       createdAt: Date.now(),
     };
 
-    commitStateChange((prev) => ({
-      ...prev,
-      deficitBankTransactions: [...(prev.deficitBankTransactions ?? []), entry],
-    }));
+    commitStateChange((prev) =>
+      syncDeficitBankTransactions(
+        {
+          ...prev,
+          deficitBankTransactions: [...(prev.deficitBankTransactions ?? []), entry],
+        },
+        currentToday
+      )
+    );
   };
 
   const handleUpdateDeficitBankTransaction = (
@@ -3383,34 +3545,46 @@ function UserLedgerWorkspace() {
   ) => {
     const cleanAmount = Math.round(Math.max(0, payload.amount) * 100) / 100;
     if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) return;
-    const cleanDate = isValidDateKey(payload.date) ? payload.date : getTodayDateKey();
+    const currentToday = getTodayDateKey();
+    const cleanDate = isValidDateKey(payload.date) ? payload.date : currentToday;
     const cleanDesc =
       payload.description.trim().slice(0, 200) ||
       (payload.type === 'inflow' ? 'Saved to Deficit Bank' : 'Withdrawn from Deficit Bank');
 
-    commitStateChange((prev) => ({
-      ...prev,
-      deficitBankTransactions: (prev.deficitBankTransactions ?? []).map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              date: cleanDate,
-              type: payload.type,
-              amount: cleanAmount,
-              description: cleanDesc,
-            }
-          : item
-      ),
-    }));
+    commitStateChange((prev) =>
+      syncDeficitBankTransactions(
+        {
+          ...prev,
+          deficitBankTransactions: (prev.deficitBankTransactions ?? []).map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  date: cleanDate,
+                  type: payload.type,
+                  amount: cleanAmount,
+                  description: cleanDesc,
+                }
+              : item
+          ),
+        },
+        currentToday
+      )
+    );
   };
 
   const handleDeleteDeficitBankTransaction = (id: string) => {
-    commitStateChange((prev) => ({
-      ...prev,
-      deficitBankTransactions: (prev.deficitBankTransactions ?? []).filter(
-        (item) => item.id !== id
-      ),
-    }));
+    const currentToday = getTodayDateKey();
+    commitStateChange((prev) =>
+      syncDeficitBankTransactions(
+        {
+          ...prev,
+          deficitBankTransactions: (prev.deficitBankTransactions ?? []).filter(
+            (item) => item.id !== id
+          ),
+        },
+        currentToday
+      )
+    );
   };
 
   return (
@@ -3425,6 +3599,8 @@ function UserLedgerWorkspace() {
         realtimeTodayKey={realtimeTodayKey}
         isTimeMachineActive={isTimeMachineActive}
         showDateButton={activeTab === 'home' || isTimeMachineActive}
+        pendingPlansCount={(state.timeMachinePlans ?? []).filter((p) => !p.activated).length}
+        onOpenPlans={() => setPlansModalOpen(true)}
         onViewDate={handleViewTimeMachineDate}
         onReturnToday={handleReturnToRealtimeToday}
         onJumpToRow={handleJumpToRow}
@@ -3447,6 +3623,7 @@ function UserLedgerWorkspace() {
               unpaidDebtCount={unpaidDebtCount}
               unpaidOutflows={unpaidOutflowRows}
               lowestPoint={futureLowestPoint}
+              nearestDeficitPoint={nearestFutureDeficitPoint}
               apps={viewState.apps ?? []}
               categories={viewState.categories ?? []}
               friends={viewState.friends ?? []}
@@ -3512,6 +3689,9 @@ function UserLedgerWorkspace() {
                 onMoveTransaction={handleMoveTransaction}
                 onDeleteSelected={handleDeleteSelected}
                 onOpenAutomation={isAdmin ? handleOpenAutomationForRule : undefined}
+                onOpenDeficitRescue={
+                  isAdmin ? (target) => setDeficitRescueTarget(target) : undefined
+                }
                 onAddTransaction={() => {
                   setEditingTx(null);
                   setTxModalOpen(true);
@@ -3601,6 +3781,7 @@ function UserLedgerWorkspace() {
           {activeTab === 'me' && !calendarPageOpen && (
             <MeWorkspace
               state={state}
+              todayKey={todayKey}
               isAdmin={isAdmin}
               onOpenCardsModal={() => {
                 setFocusedCardId(null);
@@ -3611,6 +3792,8 @@ function UserLedgerWorkspace() {
                 setCalendarPageOpen(true);
                 scrollContainerRef.current?.scrollTo({ top: 0 });
               }}
+              onSaveCalendarEvent={handleSaveCalendarEvent}
+              onDeleteCalendarEvent={handleDeleteCalendarEvent}
               onUpdateProfile={handleUpdateProfile}
               onSaveSalary={handleSaveSalary}
               onDeleteSalary={handleDeleteSalary}
@@ -3773,8 +3956,35 @@ function UserLedgerWorkspace() {
             onDeleteAutomation={handleDeleteAutomation}
             onSaveCategory={handleSaveCategory}
           />
+
+          <DeficitRescueModal
+            isOpen={deficitRescueTarget !== null}
+            target={deficitRescueTarget}
+            todayKey={todayKey}
+            cards={activeCards}
+            financeTransactions={viewState.financeTransactions ?? []}
+            transactions={viewState.transactions}
+            friends={viewState.friends ?? []}
+            apps={viewState.apps ?? []}
+            defaultSavingsAppId={viewState.defaultSavingsAppId}
+            hiddenIds={hiddenIds}
+            onClose={() => setDeficitRescueTarget(null)}
+            onSaveCreditCardCharge={handleSaveCreditCardCharge}
+            onSaveLoan={handleSaveLoan}
+          />
         </>
       )}
+
+      <TimeMachinePlansModal
+        isOpen={plansModalOpen}
+        plans={state.timeMachinePlans ?? []}
+        isTimeMachineActive={isTimeMachineActive}
+        activeDateKey={todayKey}
+        onToggleActivate={handleToggleTimeMachinePlan}
+        onDeletePlan={handleDeleteTimeMachinePlan}
+        onClose={() => setPlansModalOpen(false)}
+      />
+
       <OfflineIndicator />
     </div>
   );

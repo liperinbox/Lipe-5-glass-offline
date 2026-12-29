@@ -400,9 +400,9 @@ export function buildGroupedTimelineEntries(
         hasBusinessLoan: bucket.children.some((c) => Boolean(c.businessLoanId)),
         allHearted: bucket.children.every((c) => Boolean(c.hearted)),
         anyHearted: bucket.children.some((c) => Boolean(c.hearted)),
-        isAllAutomation: bucket.children.every((c) => Boolean(c.automationId)),
+        isAllAutomation: bucket.children.every((c) => Boolean(c.automationId || c.deficitBankTxId)),
         selectableIds: bucket.children
-          .filter((c) => !c.automationId)
+          .filter((c) => !c.automationId && !c.deficitBankTxId)
           .map((c) => c.id),
         descriptionPreview: buildDescriptionPreview(
           bucket.children,

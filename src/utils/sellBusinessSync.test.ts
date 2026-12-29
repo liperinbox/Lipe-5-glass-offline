@@ -6,8 +6,14 @@ import { computeBusinessOnlyDebt, computeFinancePersonalDebt } from './financeDe
 import {
   computeSellBatchMetrics,
   computeSellBusinessMetrics,
+  filterSellCatalogSuggestions,
+  formatSellItemSpec,
+  mergeSellBusinessCatalog,
+  sanitizeVolumeMl,
   syncSellBusinesses,
+  upsertItemsIntoSellCatalog,
 } from './sellBusinessSync';
+import { exportLedgerJson, importLedgerJson } from './storage';
 
 const creditCard: UserCard = {
   id: 'card_bpi',
@@ -237,4 +243,227 @@ test('syncSellBusinesses creates 1 credit charge (NOT cash loan) per batch and r
   const cleared = syncSellBusinesses({ ...synced, sellBusinesses: [] }, todayKey);
   assert.equal(cleared.transactions.length, 0);
   assert.equal(cleared.financeTransactions?.length, 0);
+});
+
+test('Sell Business catalog retains items even at 0 stock / after batch deletion and distinguishes brand + ml variants', () => {
+  assert.equal(formatSellItemSpec('Dior', 100), 'Dior · 100 ml');
+  assert.equal(formatSellItemSpec('Chanel', 7.5), 'Chanel · 7.5 ml');
+  assert.equal(formatSellItemSpec('  ', 50), '50 ml');
+  assert.equal(formatSellItemSpec('YSL', undefined), 'YSL');
+  assert.equal(sanitizeVolumeMl(-10), undefined);
+  assert.equal(sanitizeVolumeMl(0), undefined);
+  assert.equal(sanitizeVolumeMl('100.256'), 100.26);
+
+  const initialBatch = {
+    id: 'batch_1',
+    batchNumber: 1,
+    purchaseDate: '2026-04-05',
+    cardId: creditCard.id,
+    shippingFee: 0,
+    items: [
+      {
+        id: 'it_1',
+        name: 'Sauvage EDP',
+        brand: 'Dior',
+        volumeMl: 100,
+        quantity: 2,
+        retailPrice: 4500,
+        sellingPrice: 6000,
+        logoId: 'perfume' as const,
+      },
+      {
+        id: 'it_2',
+        name: 'Sauvage EDP',
+        brand: 'Dior',
+        volumeMl: 60,
+        quantity: 1,
+        retailPrice: 3200,
+        sellingPrice: 4500,
+        logoId: 'perfume' as const,
+      },
+    ],
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
+  // Upserting on save retains both 100ml and 60ml variants
+  const catalogAfterSave = upsertItemsIntoSellCatalog(undefined, [], initialBatch.items, 200);
+  assert.equal(catalogAfterSave.length, 2);
+
+  // Deleting the batch preserves the items in mergedCatalog (0 stock on record)
+  const mergedWithNoBatches = mergeSellBusinessCatalog(catalogAfterSave, []);
+  assert.equal(mergedWithNoBatches.length, 2);
+
+  // Restocking Sauvage 100ml with updated prices updates the existing catalog entry rather than duplicating
+  const catalogAfterRestock = upsertItemsIntoSellCatalog(
+    catalogAfterSave,
+    [],
+    [
+      {
+        id: 'it_3',
+        name: '  sauvage   edp ',
+        brand: 'dior',
+        volumeMl: 100,
+        quantity: 3,
+        retailPrice: 4600,
+        sellingPrice: 6200,
+        logoId: 'perfume',
+      },
+    ],
+    500
+  );
+  assert.equal(catalogAfterRestock.length, 2);
+  const updated100 = catalogAfterRestock.find((c) => c.volumeMl === 100);
+  assert.equal(updated100?.retailPrice, 4600);
+  assert.equal(updated100?.sellingPrice, 6200);
+
+  // Editing an existing batch item (same item.id 'it_1') to a new volume/variant must NOT create duplicate catalog IDs
+  const catalogAfterVariantEdit = upsertItemsIntoSellCatalog(
+    catalogAfterRestock,
+    [],
+    [
+      {
+        id: 'it_1',
+        name: 'Sauvage EDP',
+        brand: 'Dior',
+        volumeMl: 200,
+        quantity: 1,
+        retailPrice: 7000,
+        sellingPrice: 9200,
+        logoId: 'perfume',
+      },
+    ],
+    600
+  );
+  assert.equal(catalogAfterVariantEdit.length, 3);
+  assert.equal(
+    new Set(catalogAfterVariantEdit.map((c) => c.id)).size,
+    catalogAfterVariantEdit.length
+  );
+});
+
+test('filterSellCatalogSuggestions ranks initial-letter matches on name and brand cleanly', () => {
+  const catalog = [
+    {
+      id: 'c1',
+      name: 'Bleu de Chanel',
+      brand: 'Chanel',
+      volumeMl: 100,
+      logoId: 'perfume' as const,
+      retailPrice: 5000,
+      sellingPrice: 6800,
+      updatedAt: 300,
+    },
+    {
+      id: 'c2',
+      name: 'Sauvage Elixir',
+      brand: 'Dior',
+      volumeMl: 60,
+      logoId: 'perfume' as const,
+      retailPrice: 6200,
+      sellingPrice: 8000,
+      updatedAt: 400,
+    },
+    {
+      id: 'c3',
+      name: 'Aqua di Gio',
+      brand: 'Armani',
+      volumeMl: 100,
+      logoId: 'perfume' as const,
+      retailPrice: 3800,
+      sellingPrice: 5200,
+      updatedAt: 200,
+    },
+  ];
+
+  // Empty query returns no suggestions
+  assert.equal(filterSellCatalogSuggestions(catalog, '   ').length, 0);
+
+  // Initial letters "sa" match Sauvage Elixir
+  const saMatches = filterSellCatalogSuggestions(catalog, 'sa');
+  assert.equal(saMatches.length, 1);
+  assert.equal(saMatches[0].name, 'Sauvage Elixir');
+
+  // Initial letters of brand "di" match Dior item
+  const diMatches = filterSellCatalogSuggestions(catalog, 'di');
+  assert.equal(diMatches.length, 2);
+  // Word-prefix "di" in "Aqua di Gio" ranks ahead of brand prefix "Dior"
+  assert.equal(diMatches[0].name, 'Aqua di Gio');
+  assert.equal(diMatches[1].name, 'Sauvage Elixir');
+});
+
+test('normalizeLedgerState preserves Sell Business brand, volumeMl, and persistent catalog', () => {
+  const state = createBaseState([
+    {
+      id: 'sb_perfume',
+      name: 'Fragrance Co',
+      createdAt: 10,
+      batches: [
+        {
+          id: 'b_1',
+          batchNumber: 1,
+          purchaseDate: '2026-04-05',
+          cardId: creditCard.id,
+          shippingFee: 0,
+          items: [
+            {
+              id: 'i_1',
+              name: 'Eros EDP',
+              brand: 'Versace',
+              volumeMl: 100,
+              logoId: 'perfume',
+              quantity: 2,
+              retailPrice: 3500,
+              sellingPrice: 4800,
+            },
+          ],
+          createdAt: 100,
+        },
+      ],
+      sales: [
+        {
+          id: 's_1',
+          buyerFriendId: 'f_1',
+          buyerName: 'Alex',
+          batchId: 'b_1',
+          itemId: 'i_1',
+          itemName: 'Eros EDP',
+          itemBrand: 'Versace',
+          itemVolumeMl: 100,
+          itemLogoId: 'perfume',
+          quantity: 1,
+          unitRetailPrice: 3500,
+          amount: 4800,
+          date: '2026-04-06',
+          createdAt: 200,
+        },
+      ],
+      catalog: [
+        {
+          id: 'cat_1',
+          name: 'Eros EDP',
+          brand: 'Versace',
+          volumeMl: 100,
+          logoId: 'perfume',
+          retailPrice: 3500,
+          sellingPrice: 4800,
+          updatedAt: 300,
+        },
+      ],
+    },
+  ]);
+
+  const rawJson = exportLedgerJson(state);
+  const imported = importLedgerJson(rawJson);
+  assert.equal(imported.ok, true);
+  if (!imported.ok) return;
+  const biz = imported.state.sellBusinesses?.[0];
+  assert.ok(biz);
+  assert.equal(biz.batches[0].items[0].brand, 'Versace');
+  assert.equal(biz.batches[0].items[0].volumeMl, 100);
+  assert.equal(biz.sales?.[0].itemBrand, 'Versace');
+  assert.equal(biz.sales?.[0].itemVolumeMl, 100);
+  assert.equal(biz.catalog?.length, 1);
+  assert.equal(biz.catalog?.[0].brand, 'Versace');
+  assert.equal(biz.catalog?.[0].volumeMl, 100);
 });

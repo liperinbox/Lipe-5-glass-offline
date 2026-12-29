@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   AppAccountKind,
+  CalendarEvent,
   LedgerState,
   SalaryConfig,
   TransactionSourceKind,
@@ -40,6 +41,7 @@ import { FriendModal } from './FriendModal';
 import { ProfileEditModal } from './ProfileEditModal';
 import { TagInspectTarget, TagTransactionsModal } from './TagTransactionsModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { MeEventsSheet } from './MeEventsSheet';
 import {
   CategoryLogoGlyph,
   SKYBLUE_THEME_COLOR,
@@ -71,10 +73,13 @@ export interface CloudSyncControls {
 
 interface MeWorkspaceProps {
   state: LedgerState;
+  todayKey?: string;
   isAdmin?: boolean;
   onOpenCardsModal?: () => void;
   onOpenAutomationModal?: () => void;
   onOpenCalendar?: () => void;
+  onSaveCalendarEvent?: (event: CalendarEvent) => void;
+  onDeleteCalendarEvent?: (eventId: string) => void;
   onUpdateProfile: (profile: UserProfile) => void;
   onSaveSalary: (salary: SalaryConfig) => void;
   onDeleteSalary: (salaryId: string) => void;
@@ -92,9 +97,12 @@ interface MeWorkspaceProps {
 
 export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   state,
+  todayKey: todayKeyProp,
   isAdmin = true,
   onOpenAutomationModal,
   onOpenCalendar,
+  onSaveCalendarEvent,
+  onDeleteCalendarEvent,
   onUpdateProfile,
   onSaveSalary,
   onDeleteSalary,
@@ -109,6 +117,7 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   onNavigateToLedger,
   cloudSync,
 }) => {
+  const effectiveTodayKey = todayKeyProp || getTodayDateKey();
   const [subTab, setSubTab] = useState<MeSubTab>('profile');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -181,25 +190,28 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const [backupSuccessMsg, setBackupSuccessMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const jsonString = exportLedgerJson(state);
-
   const handleDownloadJson = () => {
-    const blob = new Blob([jsonString], { type: 'application/json' });
+    const freshJson = exportLedgerJson(state);
+    const blob = new Blob([freshJson], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lipe-backup-${getTodayDateKey()}.json`;
+    a.download = `lipe-full-backup-${getTodayDateKey()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDownloaded(true);
+    setTimeout(() => setDownloaded(false), 2000);
   };
 
   const handleCopyJson = async () => {
     try {
-      await navigator.clipboard.writeText(jsonString);
+      const freshJson = exportLedgerJson(state);
+      await navigator.clipboard.writeText(freshJson);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -218,12 +230,13 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
       if (res.ok) {
         setImportError(null);
         onRestoreState(res.state);
-        setBackupSuccessMsg('JSON backup restored.');
+        setBackupSuccessMsg('Full JSON backup restored.');
       } else {
         setImportError(res.error);
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handlePasteImport = (e: React.FormEvent) => {
@@ -565,10 +578,11 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
           <div className="space-y-3">
             <div>
               <h2 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
-                JSON Backup
+                Full JSON Backup
               </h2>
               <p className="text-xs text-gray-500 mt-0.5">
-                Export or restore your lipe cashflow data using a JSON backup file.
+                Export or restore all data — transactions, saved loans, cards, events, business
+                matters, finance records, tags, and settings.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -577,8 +591,17 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
                 onClick={handleDownloadJson}
                 className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#31b5ff] hover:bg-[#18A4F5] text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                Download .json Backup
+                {downloaded ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Downloaded All Data
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    Download Full .json Backup
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -729,6 +752,17 @@ export const MeWorkspace: React.FC<MeWorkspaceProps> = ({
         </div>
       )}
       </section>
+
+      {/* Events Sheet (between Profile and Tags) */}
+      {onSaveCalendarEvent && onDeleteCalendarEvent && (
+        <MeEventsSheet
+          events={state.calendarEvents ?? []}
+          todayKey={effectiveTodayKey}
+          calendarEnabled={state.calendarEnabled !== false}
+          onSaveEvent={onSaveCalendarEvent}
+          onDeleteEvent={onDeleteCalendarEvent}
+        />
+      )}
 
       {/* Tags Section Header + Apps Card */}
       <div className="space-y-2.5">

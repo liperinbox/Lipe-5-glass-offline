@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ChevronRight, X } from 'lucide-react';
 import {
   FinanceLoanItem,
   UpcomingRepaymentItem,
@@ -9,16 +10,21 @@ import { MiniCardArtwork } from '../utils/cardManagement';
 import { formatPeso } from '../utils/currency';
 import { FunnyHumanAvatar } from '../utils/funnyHumanLogos';
 import { formatShortDueDate } from '../utils/paymentPriority';
+import { UserAppLogo } from '../utils/phAppsCatalog';
 import { FinanceLoanDetailModal } from './FinanceLoansSheet';
 
 interface UpcomingRepaymentsSheetProps {
-  variant: 'cards' | 'friends';
+  variant: 'cards' | 'friends' | 'all';
   loans: FinanceLoanItem[];
   todayKey: string;
   onEditLoan?: (loan: FinanceLoanItem) => void;
   onDeleteLoan?: (loan: FinanceLoanItem) => void;
   /** Show all upcoming repayments instead of limiting to top 3 */
   showAll?: boolean;
+  /** Pin the nearest credit card due as Top 1 while keeping all remaining repayments chronological */
+  prioritizeNearestCardDue?: boolean;
+  /** Merge all unpaid dues for the same credit card on the same due date into 1 row */
+  mergeCardDuesByDate?: boolean;
   /** Simplified, compact layout (used inside a focused card view) */
   compact?: boolean;
   /** Omit redundant card name when already scoped to a single card */
@@ -50,6 +56,10 @@ function buildSourceSubtitle(
   hideCardSourceName = false
 ): string {
   const { loan } = item;
+  if (item.mergedItems && item.mergedItems.length > 1) {
+    return hideCardSourceName ? 'Combined' : loan.sourceName;
+  }
+
   if (hideCardSourceName && loan.domain === 'card') {
     if (loan.isBusinessLoan && loan.borrowerName) {
       const cleanTitle = loan.title.trim();
@@ -80,6 +90,9 @@ function buildSourceSubtitle(
 }
 
 function formatTermProgress(item: UpcomingRepaymentItem, compact = false): string {
+  if (item.mergedItems && item.mergedItems.length > 1) {
+    return `${item.mergedItems.length} dues`;
+  }
   if (item.totalTerms > 1) {
     return compact
       ? `${item.termIndex}/${item.totalTerms}`
@@ -105,14 +118,23 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
   onEditLoan,
   onDeleteLoan,
   showAll = false,
+  prioritizeNearestCardDue = false,
+  mergeCardDuesByDate,
   compact = false,
   hideCardSourceName = false,
 }) => {
   const [selectedLoanId, setSelectedLoanId] = useState<string | null>(null);
+  const [selectedMergedGroupId, setSelectedMergedGroupId] = useState<string | null>(null);
+
+  const effectiveMergeCards = mergeCardDuesByDate ?? variant !== 'friends';
 
   const allUpcoming = useMemo(
-    () => buildUpcomingRepayments(loans, todayKey),
-    [loans, todayKey]
+    () =>
+      buildUpcomingRepayments(loans, todayKey, {
+        prioritizeNearestCardDue,
+        mergeCardDuesByDate: effectiveMergeCards,
+      }),
+    [loans, todayKey, prioritizeNearestCardDue, effectiveMergeCards]
   );
 
   const visibleItems = useMemo(
@@ -126,6 +148,37 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
     () => (selectedLoanId ? loans.find((loan) => loan.id === selectedLoanId) ?? null : null),
     [loans, selectedLoanId]
   );
+
+  const selectedMergedGroup = useMemo(
+    () =>
+      selectedMergedGroupId
+        ? allUpcoming.find(
+            (item) =>
+              item.id === selectedMergedGroupId &&
+              Boolean(item.mergedItems && item.mergedItems.length > 1)
+          ) ?? null
+        : null,
+    [allUpcoming, selectedMergedGroupId]
+  );
+
+  useEffect(() => {
+    if (!selectedMergedGroup) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedMergedGroupId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedMergedGroup]);
+
+  const handleSelectItem = (item: UpcomingRepaymentItem) => {
+    if (item.mergedItems && item.mergedItems.length > 1) {
+      setSelectedMergedGroupId(item.id);
+      return;
+    }
+    setSelectedLoanId(item.loanId);
+  };
 
   const headerMeta =
     allUpcoming.length === 0
@@ -162,9 +215,11 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
               No upcoming repayments
             </p>
             <p className="mt-1 text-[11px] text-[#808796]">
-              {variant === 'cards'
-                ? 'Active card loan due dates will appear here automatically.'
-                : 'Active friend loan due dates will appear here automatically.'}
+              {variant === 'all'
+                ? 'Active card dues, loan apps, and friend repayments will appear here automatically.'
+                : variant === 'cards'
+                  ? 'Active card dues and loan due dates will appear here automatically.'
+                  : 'Active friend loan due dates will appear here automatically.'}
             </p>
           </div>
         ) : compact ? (
@@ -174,7 +229,7 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
             <div className="px-3.5 pb-2.5">
               <button
                 type="button"
-                onClick={() => setSelectedLoanId(topOne.loanId)}
+                onClick={() => handleSelectItem(topOne)}
                 className={`group w-full text-left rounded-[16px] px-3.5 py-3 border transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#31b5ff]/60 ${
                   topOneUrgent
                     ? 'bg-gradient-to-br from-[#FFF1F2] via-[#FFF8F8] to-white border-[#ff0000]/25 hover:border-[#ff0000]/45 shadow-[0_8px_20px_-14px_rgba(255,0,0,0.3)]'
@@ -243,7 +298,7 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setSelectedLoanId(item.loanId)}
+                      onClick={() => handleSelectItem(item)}
                       className="w-full min-h-[44px] px-4 py-2 flex items-center justify-between gap-2.5 text-left hover:bg-slate-50/75 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#31b5ff]/50"
                     >
                       <div className="min-w-0 flex-1 flex items-center gap-2">
@@ -291,7 +346,7 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
             <div className="px-4 sm:px-5 pb-3.5">
               <button
                 type="button"
-                onClick={() => setSelectedLoanId(topOne.loanId)}
+                onClick={() => handleSelectItem(topOne)}
                 className={`group w-full text-left rounded-[18px] p-4 sm:p-5 border transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#31b5ff]/60 ${
                   topOneUrgent
                     ? 'bg-gradient-to-br from-[#FFF1F2] via-[#FFF8F8] to-white border-[#ff0000]/25 hover:border-[#ff0000]/45 shadow-[0_12px_28px_-16px_rgba(255,0,0,0.3)]'
@@ -305,7 +360,9 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
                       topOneUrgent ? 'text-[#ff0000]' : 'text-[#0284C7]'
                     }`}
                   >
-                    Next up · {topOne.countdownLabel}
+                    {prioritizeNearestCardDue && topOne.loan.domain === 'card'
+                      ? `Nearest card due · ${topOne.countdownLabel}`
+                      : `Next up · ${topOne.countdownLabel}`}
                   </span>
                   <span className="font-mono tabular-nums font-semibold text-[#525866] whitespace-nowrap shrink-0">
                     {formatDueDateFull(topOne.dueDate)}
@@ -320,6 +377,12 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
                         <MiniCardArtwork
                           presetId={topOne.loan.cardPresetId}
                           className="w-8 h-5 sm:w-9 sm:h-5.5 shrink-0"
+                        />
+                      ) : topOne.loan.fundingApp ? (
+                        <UserAppLogo
+                          app={topOne.loan.fundingApp}
+                          sizeClass="w-7 h-7 rounded-lg"
+                          textClass="text-[9px] font-bold"
                         />
                       ) : topOne.loan.domain === 'friend' ? (
                         <span className="w-7 h-7 rounded-full overflow-hidden ring-1 ring-[#31b5ff]/30 shrink-0">
@@ -361,9 +424,13 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
               </button>
             </div>
 
-            {/* Top 2 & Top 3: Compact Secondary Upcoming Repayments */}
+            {/* Remaining Upcoming Repayments (All remaining rows chronologically) */}
             {secondaryItems.length > 0 && (
-              <div className="border-t border-slate-100/90 divide-y divide-slate-100/90">
+              <div
+                className={`border-t border-slate-100/90 divide-y divide-slate-100/90 ${
+                  secondaryItems.length > 7 ? 'max-h-[440px] overflow-y-auto' : ''
+                }`}
+              >
                 {secondaryItems.map((item, idx) => {
                   const rank = idx + 2;
                   const isUrgent = item.isOverdue || item.isDueToday;
@@ -372,12 +439,12 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setSelectedLoanId(item.loanId)}
-                      className="w-full min-h-[56px] px-4 sm:px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50/75 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#31b5ff]/50"
+                      onClick={() => handleSelectItem(item)}
+                      className="w-full min-h-[52px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/75 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#31b5ff]/50"
                     >
                       {/* Left: Quiet Rank + Due Date / Countdown + Source */}
                       <div className="min-w-0 flex-1 flex items-center gap-3">
-                        <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-400 w-3.5 text-center shrink-0">
+                        <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-400 min-w-[16px] text-center shrink-0">
                           {rank}
                         </span>
                         <div className="min-w-0 flex-1">
@@ -402,12 +469,18 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
                         </div>
                       </div>
 
-                      {/* Right: Card/Friend Icon + Amount + Disclosure */}
+                      {/* Right: Card/App/Friend Icon + Amount + Disclosure */}
                       <div className="flex items-center justify-end gap-1.5 shrink-0">
                         {item.loan.cardPresetId ? (
                           <MiniCardArtwork
                             presetId={item.loan.cardPresetId}
                             className="w-6 h-4 shrink-0"
+                          />
+                        ) : item.loan.fundingApp ? (
+                          <UserAppLogo
+                            app={item.loan.fundingApp}
+                            sizeClass="w-5 h-5 rounded-md"
+                            textClass="text-[8px] font-bold"
                           />
                         ) : item.loan.domain === 'friend' ? (
                           <span className="w-5 h-5 rounded-full overflow-hidden ring-1 ring-slate-200/80 shrink-0">
@@ -435,6 +508,124 @@ export const UpcomingRepaymentsSheet: React.FC<UpcomingRepaymentsSheetProps> = (
           </div>
         )}
       </section>
+
+      {/* Merged Card Due Breakdown Modal */}
+      <AnimatePresence>
+        {selectedMergedGroup && selectedMergedGroup.mergedItems && (
+          <motion.div
+            key="merged-card-due-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-xs p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="merged-card-due-title"
+            onClick={() => setSelectedMergedGroupId(null)}
+          >
+            <motion.div
+              key="merged-card-due-sheet"
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-slate-200/80 shadow-2xl overflow-hidden"
+            >
+              <div className="sm:hidden w-10 h-1.5 bg-slate-200 rounded-full mx-auto mt-3 shrink-0" />
+
+              <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3.5 border-b border-slate-100 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {selectedMergedGroup.loan.cardPresetId && (
+                      <MiniCardArtwork
+                        presetId={selectedMergedGroup.loan.cardPresetId}
+                        className="w-7 h-4.5 shrink-0"
+                      />
+                    )}
+                    <h2
+                      id="merged-card-due-title"
+                      className={`font-mono tabular-nums text-2xl sm:text-[26px] font-bold tracking-[-0.03em] leading-tight truncate ${
+                        selectedMergedGroup.loan.isBusinessLoan
+                          ? 'text-[#CA8A04]'
+                          : 'text-[#18181B]'
+                      }`}
+                    >
+                      {formatPeso(selectedMergedGroup.amount)}
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-xs font-medium text-[#525866] flex items-center gap-1.5 flex-wrap">
+                    <span className="font-semibold text-[#18181B]">
+                      {selectedMergedGroup.loan.sourceName}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {formatDueDateFull(selectedMergedGroup.dueDate)}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span
+                      className={
+                        selectedMergedGroup.isOverdue || selectedMergedGroup.isDueToday
+                          ? 'font-semibold text-[#ff0000]'
+                          : 'text-[#0284C7] font-semibold'
+                      }
+                    >
+                      {selectedMergedGroup.countdownLabel}
+                    </span>
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Close breakdown"
+                  onClick={() => setSelectedMergedGroupId(null)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto divide-y divide-slate-100">
+                {selectedMergedGroup.mergedItems.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMergedGroupId(null);
+                      setSelectedLoanId(sub.loanId);
+                    }}
+                    className="w-full min-h-[54px] px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#18181B] truncate">
+                        {buildSourceSubtitle(sub, true)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400 truncate">
+                        {sub.loan.loanKindLabel} · {formatTermProgress(sub)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`font-mono tabular-nums text-[13.5px] font-bold whitespace-nowrap ${
+                          sub.loan.isBusinessLoan ? 'text-[#CA8A04]' : 'text-[#18181B]'
+                        }`}
+                      >
+                        {formatPeso(sub.amount)}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <FinanceLoanDetailModal
         loan={selectedLoan}

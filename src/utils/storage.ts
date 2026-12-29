@@ -10,10 +10,13 @@ import {
   LedgerState,
   SalaryConfig,
   SellBusinessBatch,
+  SellBusinessCatalogItem,
   SellBusinessItem,
   SellBusinessRecord,
   SellBusinessSale,
   SellItemLogoId,
+  TimeMachinePlan,
+  TimeMachinePlanActionType,
   Transaction,
   TransactionSourceKind,
   TransactionStatus,
@@ -26,6 +29,12 @@ import {
 import { getCardPreset, VALID_CARD_PRESET_IDS } from './cardManagement';
 import { isValidDateKey, isValidMonthKey, minMonth } from './date';
 import { createTransactionId } from './parser';
+import {
+  buildRecentUsageFromLedgerState,
+  getRecentUsageMap,
+  restoreRecentUsageMap,
+} from './recentUsage';
+import { MAX_SELL_CATALOG_ITEMS, sanitizeVolumeMl } from './sellBusinessSync';
 import { VALID_SELL_ITEM_LOGO_IDS } from './sellItemLogos';
 
 const STORAGE_KEY_PREFIX = 'pesoledger_state_v1';
@@ -113,6 +122,7 @@ export const EMPTY_LEDGER_STATE: LedgerState = {
   calendarEnabled: true,
   calendarEvents: [],
   deficitBankTransactions: [],
+  timeMachinePlans: [],
 };
 
 function findLegacyCachedLedgerState(): LedgerState | null {
@@ -313,6 +323,10 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       typeof rec.calendarEventId === 'string' && VALID_ID_REGEX.test(rec.calendarEventId.trim())
         ? rec.calendarEventId.trim()
         : undefined;
+    const deficitBankTxId =
+      typeof rec.deficitBankTxId === 'string' && VALID_ID_REGEX.test(rec.deficitBankTxId.trim())
+        ? rec.deficitBankTxId.trim()
+        : undefined;
 
     const descriptionTags = sanitizeDescriptionTags(rec.descriptionTags);
 
@@ -353,6 +367,7 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       ...(sellBusinessId ? { sellBusinessId } : {}),
       ...(sellBatchId ? { sellBatchId } : {}),
       ...(calendarEventId ? { calendarEventId } : {}),
+      ...(deficitBankTxId ? { deficitBankTxId } : {}),
     });
   });
 
@@ -1012,6 +1027,11 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
                 typeof iRec.name === 'string' && iRec.name.trim()
                   ? iRec.name.trim().slice(0, 120)
                   : `Item ${iIdx + 1}`;
+              const brand =
+                typeof iRec.brand === 'string' && iRec.brand.trim()
+                  ? iRec.brand.trim().slice(0, 80)
+                  : undefined;
+              const volumeMl = sanitizeVolumeMl(iRec.volumeMl);
               const rawLogo = typeof iRec.logoId === 'string' ? iRec.logoId.trim() : '';
               const logoId: SellItemLogoId = VALID_SELL_ITEM_LOGO_IDS.has(rawLogo as SellItemLogoId)
                 ? (rawLogo as SellItemLogoId)
@@ -1032,6 +1052,8 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
               items.push({
                 id: ensureValidId(iRec.id),
                 name: itemName,
+                ...(brand ? { brand } : {}),
+                ...(volumeMl !== undefined ? { volumeMl } : {}),
                 logoId,
                 quantity,
                 retailPrice,
@@ -1105,6 +1127,11 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
           const itemLogoId: SellItemLogoId = VALID_SELL_ITEM_LOGO_IDS.has(rawLogo as SellItemLogoId)
             ? (rawLogo as SellItemLogoId)
             : 'box';
+          const itemBrand =
+            typeof sRec.itemBrand === 'string' && sRec.itemBrand.trim()
+              ? sRec.itemBrand.trim().slice(0, 80)
+              : undefined;
+          const itemVolumeMl = sanitizeVolumeMl(sRec.itemVolumeMl);
 
           sales.push({
             id: ensureValidId(sRec.id),
@@ -1119,6 +1146,8 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
               typeof sRec.itemName === 'string' && sRec.itemName.trim()
                 ? sRec.itemName.trim().slice(0, 120)
                 : 'Item',
+            ...(itemBrand ? { itemBrand } : {}),
+            ...(itemVolumeMl !== undefined ? { itemVolumeMl } : {}),
             itemLogoId,
             quantity,
             unitRetailPrice,
@@ -1134,11 +1163,54 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         });
       }
 
+      const catalog: SellBusinessCatalogItem[] = [];
+      if (Array.isArray(rec.catalog)) {
+        rec.catalog.slice(0, MAX_SELL_CATALOG_ITEMS).forEach((c, cIdx) => {
+          if (!c || typeof c !== 'object') return;
+          const cRec = c as Record<string, unknown>;
+          const catName = typeof cRec.name === 'string' ? cRec.name.trim().slice(0, 120) : '';
+          if (!catName) return;
+          const catBrand =
+            typeof cRec.brand === 'string' && cRec.brand.trim()
+              ? cRec.brand.trim().slice(0, 80)
+              : undefined;
+          const catVolumeMl = sanitizeVolumeMl(cRec.volumeMl);
+          const rawLogo = typeof cRec.logoId === 'string' ? cRec.logoId.trim() : '';
+          const logoId: SellItemLogoId = VALID_SELL_ITEM_LOGO_IDS.has(rawLogo as SellItemLogoId)
+            ? (rawLogo as SellItemLogoId)
+            : 'box';
+          const rawRetail = Number(cRec.retailPrice);
+          const retailPrice =
+            Number.isFinite(rawRetail) && rawRetail >= 0 ? Math.round(rawRetail * 100) / 100 : 0;
+          const rawSelling = Number(cRec.sellingPrice);
+          const sellingPrice =
+            Number.isFinite(rawSelling) && rawSelling >= 0 ? Math.round(rawSelling * 100) / 100 : 0;
+          const updatedAt =
+            typeof cRec.updatedAt === 'number' &&
+            Number.isFinite(cRec.updatedAt) &&
+            cRec.updatedAt >= 0
+              ? cRec.updatedAt
+              : Date.now() + cIdx;
+
+          catalog.push({
+            id: ensureValidId(cRec.id),
+            name: catName,
+            ...(catBrand ? { brand: catBrand } : {}),
+            ...(catVolumeMl !== undefined ? { volumeMl: catVolumeMl } : {}),
+            logoId,
+            retailPrice,
+            sellingPrice,
+            updatedAt,
+          });
+        });
+      }
+
       sellBusinesses.push({
         id: ensureValidId(rec.id),
         name,
         batches,
         ...(sales.length > 0 ? { sales } : {}),
+        ...(catalog.length > 0 ? { catalog } : {}),
         createdAt:
           typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
             ? rec.createdAt
@@ -1174,11 +1246,26 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
       const reflectInCashflow = rec.reflectInCashflow === true;
       const rawAmount = Number(rec.amount);
       const amount =
-        reflectInCashflow && Number.isFinite(rawAmount) && rawAmount > 0
+        rec.amount !== undefined &&
+        rec.amount !== null &&
+        Number.isFinite(rawAmount) &&
+        rawAmount > 0
           ? Math.round(rawAmount * 100) / 100
           : undefined;
+      const rawSavedAmount = Number(rec.savedAmount);
+      const savedAmount =
+        rec.savedAmount !== undefined &&
+        rec.savedAmount !== null &&
+        Number.isFinite(rawSavedAmount) &&
+        rawSavedAmount > 0
+          ? Math.round(rawSavedAmount * 100) / 100
+          : undefined;
       const txType: TransactionType | undefined =
-        reflectInCashflow && amount !== undefined ? normalizeType(rec.txType) : undefined;
+        rec.txType === 'inflow' || rec.txType === 'outflow'
+          ? rec.txType
+          : amount !== undefined
+            ? 'outflow'
+            : undefined;
       const rawSourceKind = rec.sourceKind;
       const sourceKind: TransactionSourceKind | undefined =
         rawSourceKind === 'app' || rawSourceKind === 'category' || rawSourceKind === 'friend'
@@ -1196,8 +1283,13 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         ...(time ? { time } : {}),
         ...(notes ? { notes } : {}),
         ...(reflectInCashflow && amount !== undefined
-          ? { reflectInCashflow: true, txType, amount }
-          : {}),
+          ? { reflectInCashflow: true }
+          : rec.reflectInCashflow === false
+            ? { reflectInCashflow: false }
+            : {}),
+        ...(txType ? { txType } : {}),
+        ...(amount !== undefined ? { amount } : {}),
+        ...(savedAmount !== undefined ? { savedAmount } : {}),
         ...(sourceKind && sourceId ? { sourceKind, sourceId } : {}),
         createdAt:
           typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
@@ -1235,6 +1327,81 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
         type,
         amount,
         description,
+        createdAt:
+          typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
+            ? rec.createdAt
+            : Date.now() + idx,
+      });
+    });
+  }
+
+  const VALID_PLAN_ACTION_TYPES = new Set<TimeMachinePlanActionType>([
+    'add_tx',
+    'edit_tx',
+    'delete_tx',
+    'add_loan',
+    'card_charge',
+    'card_payment',
+    'deficit_bank',
+    'calendar_event',
+    'business_loan',
+    'sell_business',
+    'update_balance',
+    'other',
+  ]);
+  const timeMachinePlans: TimeMachinePlan[] = [];
+  if (Array.isArray(obj.timeMachinePlans)) {
+    obj.timeMachinePlans.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const rec = item as Record<string, unknown>;
+      const date = typeof rec.date === 'string' ? rec.date.trim() : '';
+      const timeMachineDate =
+        typeof rec.timeMachineDate === 'string' ? rec.timeMachineDate.trim() : date;
+      if (!isValidDateKey(date) || !isValidDateKey(timeMachineDate)) return;
+      const rawType = typeof rec.actionType === 'string' ? rec.actionType.trim() : 'other';
+      const actionType: TimeMachinePlanActionType = VALID_PLAN_ACTION_TYPES.has(
+        rawType as TimeMachinePlanActionType
+      )
+        ? (rawType as TimeMachinePlanActionType)
+        : 'other';
+      const actionLabel =
+        typeof rec.actionLabel === 'string' && rec.actionLabel.trim()
+          ? rec.actionLabel.trim().slice(0, 120)
+          : 'Planned Change';
+      const title =
+        typeof rec.title === 'string' && rec.title.trim()
+          ? rec.title.trim().slice(0, 200)
+          : actionLabel;
+      const description =
+        typeof rec.description === 'string' ? rec.description.trim().slice(0, 2000) : '';
+      const rawAmount = Number(rec.amount);
+      const amount =
+        Number.isFinite(rawAmount) && rawAmount >= 0 ? Math.round(rawAmount * 100) / 100 : 0;
+      const txType =
+        rec.txType === 'inflow' || rec.txType === 'outflow' ? rec.txType : undefined;
+      const patchJson =
+        typeof rec.patchJson === 'string' ? rec.patchJson.slice(0, 100000) : '';
+      const activated = rec.activated === true;
+      const activatedAt =
+        activated &&
+        typeof rec.activatedAt === 'number' &&
+        Number.isFinite(rec.activatedAt) &&
+        rec.activatedAt >= 0
+          ? rec.activatedAt
+          : undefined;
+      timeMachinePlans.push({
+        id: ensureValidId(rec.id),
+        actionType,
+        actionLabel,
+        title,
+        description,
+        date,
+        timeMachineDate,
+        amount,
+        ...(txType ? { txType } : {}),
+        activated,
+        ...(activatedAt !== undefined ? { activatedAt } : {}),
+        patchJson,
         createdAt:
           typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt >= 0
             ? rec.createdAt
@@ -1285,39 +1452,158 @@ export function sanitizeLedgerState(input: unknown): LedgerState {
     calendarEnabled,
     calendarEvents,
     deficitBankTransactions,
+    timeMachinePlans,
   };
 }
 
+const UI_PREF_STORAGE_KEYS = {
+  meTagsMinimized: 'pesoledger_me_tags_minimized_v1',
+  meEventsMinimized: 'pesoledger_me_events_minimized_v1',
+  businessMinimized: 'pesoledger_business_minimized_v1',
+} as const;
+
+function readUiPreferencesSnapshot(): Record<string, unknown> {
+  if (typeof window === 'undefined') return {};
+  const snapshot: Record<string, unknown> = {};
+  for (const [prefKey, storageKey] of Object.entries(UI_PREF_STORAGE_KEYS)) {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw !== null) {
+        try {
+          snapshot[prefKey] = JSON.parse(raw);
+        } catch {
+          snapshot[prefKey] = raw;
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return snapshot;
+}
+
+function restoreUiPreferencesSnapshot(rawPrefs: unknown): void {
+  if (typeof window === 'undefined' || !rawPrefs || typeof rawPrefs !== 'object') return;
+  const prefs = rawPrefs as Record<string, unknown>;
+  for (const [prefKey, storageKey] of Object.entries(UI_PREF_STORAGE_KEYS)) {
+    if (!(prefKey in prefs)) continue;
+    const val = prefs[prefKey];
+    try {
+      if (typeof val === 'string') {
+        window.localStorage.setItem(storageKey, val);
+      } else if (typeof val === 'boolean') {
+        window.localStorage.setItem(storageKey, String(val));
+      } else if (val && typeof val === 'object') {
+        window.localStorage.setItem(storageKey, JSON.stringify(val));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
+
 export function exportLedgerJson(state: LedgerState): string {
+  const transactions = state.transactions ?? [];
+  const salaries = state.salaries ?? [];
+  const suppressedSalaryMonths = state.suppressedSalaryMonths ?? [];
+  const apps = state.apps ?? [];
+  const categories = state.categories ?? [];
+  const friends = state.friends ?? [];
+  const cards = state.cards ?? [];
+  const automations = state.automations ?? [];
+  const suppressedAutomationSlots = state.suppressedAutomationSlots ?? [];
+  const financeTransactions = state.financeTransactions ?? [];
+  const businessLoans = state.businessLoans ?? [];
+  const sellBusinesses = state.sellBusinesses ?? [];
+  const calendarEvents = state.calendarEvents ?? [];
+  const deficitBankTransactions = state.deficitBankTransactions ?? [];
+  const timeMachinePlans = state.timeMachinePlans ?? [];
+
+  const cashflowLoanEntries = transactions.filter(
+    (t) => Boolean(t.isLoan || t.loanGroupId || t.businessLoanId)
+  );
+  const creditCardCashLoans = financeTransactions.filter((ft) => ft.isCashLoan === true);
+  const loanApps = apps.filter((a) => a.kind === 'debt');
+  const loanAutomations = automations.filter((a) => a.isLoanAutomation === true);
+
+  const totalSellBatches = sellBusinesses.reduce((sum, b) => sum + (b.batches?.length ?? 0), 0);
+  const totalSellSales = sellBusinesses.reduce((sum, b) => sum + (b.sales?.length ?? 0), 0);
+
+  const derivedRecent = buildRecentUsageFromLedgerState(state);
+  const storedRecent = getRecentUsageMap();
+  const recentUsage: Record<string, number> = { ...derivedRecent };
+  for (const [k, v] of Object.entries(storedRecent)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > (recentUsage[k] ?? 0)) {
+      recentUsage[k] = v;
+    }
+  }
+  const uiPreferences = readUiPreferencesSnapshot();
+
   const payload = {
-    app: 'PesoLedger',
-    schemaVersion: 2,
+    app: 'lipe',
+    schemaVersion: 3,
     exportedAt: new Date().toISOString(),
+    summary: {
+      transactions: transactions.length,
+      savedLoans: {
+        cashflowLoanEntries: cashflowLoanEntries.length,
+        creditCardCashLoans: creditCardCashLoans.length,
+        businessLoans: businessLoans.length,
+        loanApps: loanApps.length,
+        loanAutomations: loanAutomations.length,
+      },
+      cards: cards.length,
+      events: calendarEvents.length,
+      business: {
+        businessLoans: businessLoans.length,
+        sellBusinesses: sellBusinesses.length,
+        sellBatches: totalSellBatches,
+        sellSales: totalSellSales,
+      },
+      financeTransactions: financeTransactions.length,
+      deficitBankTransactions: deficitBankTransactions.length,
+      timeMachinePlans: timeMachinePlans.length,
+      salaries: salaries.length,
+      automations: automations.length,
+      apps: apps.length,
+      categories: categories.length,
+      friends: friends.length,
+    },
     rootMonth: state.rootMonth,
     ...(state.rootDate ? { rootDate: state.rootDate } : {}),
     rootBalance: state.rootBalance,
-    manualOverrides: state.manualOverrides,
+    manualOverrides: state.manualOverrides ?? {},
     startingDates: state.startingDates ?? {},
     profile: state.profile ?? { name: '' },
-    salaries: state.salaries ?? [],
-    suppressedSalaryMonths: state.suppressedSalaryMonths ?? [],
-    apps: state.apps ?? [],
-    categories: state.categories ?? [],
-    friends: state.friends ?? [],
-    cards: state.cards ?? [],
+    salaries,
+    suppressedSalaryMonths,
+    apps,
+    categories,
+    friends,
+    cards,
     automationsEnabled: state.automationsEnabled !== false,
-    automations: state.automations ?? [],
-    suppressedAutomationSlots: state.suppressedAutomationSlots ?? [],
-    financeTransactions: state.financeTransactions ?? [],
+    automations,
+    suppressedAutomationSlots,
+    financeTransactions,
     ...(state.defaultSavingsAppId ? { defaultSavingsAppId: state.defaultSavingsAppId } : {}),
     cardsCashflowSyncEnabled: state.cardsCashflowSyncEnabled !== false,
     businessLoanEnabled: state.businessLoanEnabled !== false,
-    businessLoans: state.businessLoans ?? [],
-    sellBusinesses: state.sellBusinesses ?? [],
+    businessLoans,
+    sellBusinesses,
     calendarEnabled: state.calendarEnabled !== false,
-    calendarEvents: state.calendarEvents ?? [],
-    deficitBankTransactions: state.deficitBankTransactions ?? [],
-    transactions: state.transactions,
+    calendarEvents,
+    deficitBankTransactions,
+    timeMachinePlans,
+    transactions,
+    savedLoans: {
+      cashflowLoanEntries,
+      creditCardCashLoans,
+      businessLoans,
+      loanApps,
+      loanAutomations,
+    },
+    recentUsage,
+    ...(Object.keys(uiPreferences).length > 0 ? { uiPreferences } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -1338,11 +1624,37 @@ export function importLedgerJson(jsonText: string): {
     const normalizedInput = Array.isArray(parsed) ? { transactions: parsed } : parsed;
     const state = sanitizeLedgerState(normalizedInput);
 
-    if (!state.rootMonth && state.transactions.length === 0) {
+    const hasAnyData =
+      Boolean(state.rootMonth) ||
+      state.transactions.length > 0 ||
+      (state.cards?.length ?? 0) > 0 ||
+      (state.calendarEvents?.length ?? 0) > 0 ||
+      (state.businessLoans?.length ?? 0) > 0 ||
+      (state.sellBusinesses?.length ?? 0) > 0 ||
+      (state.financeTransactions?.length ?? 0) > 0 ||
+      (state.deficitBankTransactions?.length ?? 0) > 0 ||
+      (state.timeMachinePlans?.length ?? 0) > 0 ||
+      (state.apps?.length ?? 0) > 0 ||
+      (state.categories?.length ?? 0) > 0 ||
+      (state.friends?.length ?? 0) > 0 ||
+      (state.salaries?.length ?? 0) > 0 ||
+      (state.automations?.length ?? 0) > 0;
+
+    if (!hasAnyData) {
       return {
         ok: false,
-        error: 'No valid rootMonth or transactions with YYYY-MM-DD dates found in JSON.',
+        error: 'No valid ledger data found in JSON.',
       };
+    }
+
+    if (!Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      if (obj.recentUsage && typeof obj.recentUsage === 'object') {
+        restoreRecentUsageMap(obj.recentUsage as Record<string, number>);
+      }
+      if (obj.uiPreferences && typeof obj.uiPreferences === 'object') {
+        restoreUiPreferencesSnapshot(obj.uiPreferences);
+      }
     }
 
     return { ok: true, state };

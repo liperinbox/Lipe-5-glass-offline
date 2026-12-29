@@ -41,6 +41,7 @@ import { isMainCashflowTransactionPaid } from '../utils/cardPaidStatus';
 import { computeFinancePersonalDebt } from '../utils/financeDebt';
 import {
   FinanceLoanItem,
+  buildAllUpcomingRepaymentLoans,
   buildCardLoans,
   buildFriendLoans,
 } from '../utils/financeLoans';
@@ -54,6 +55,7 @@ import { FinanceCreditCardView, FundedBankOption } from './FinanceCreditCardView
 import { FinanceFriendsCarousel } from './FinanceFriendsCarousel';
 import { FinanceLoansSheet } from './FinanceLoansSheet';
 import { UpcomingRepaymentsSheet } from './UpcomingRepaymentsSheet';
+import { UpcomingRestorationSheet } from './UpcomingRestorationSheet';
 import { FriendBorrowModal } from './FriendBorrowModal';
 import { FriendModal } from './FriendModal';
 import { CardsDeck3D, DeckCardEntry, RealisticCard3D } from './RealisticCard3D';
@@ -260,6 +262,34 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
       apps,
       friends,
       businessLoans,
+      todayKey,
+      hiddenIds,
+    ]
+  );
+
+  const sellBusinesses = state.sellBusinesses ?? [];
+
+  const allUpcomingRepaymentLoans = useMemo(
+    () =>
+      buildAllUpcomingRepaymentLoans({
+        cards,
+        apps,
+        friends,
+        transactions,
+        financeTransactions,
+        businessLoans,
+        sellBusinesses,
+        todayKey,
+        hiddenIds,
+      }),
+    [
+      cards,
+      apps,
+      friends,
+      transactions,
+      financeTransactions,
+      businessLoans,
+      sellBusinesses,
       todayKey,
       hiddenIds,
     ]
@@ -700,16 +730,18 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
           origin: 'cashflow' as const,
           date: tx.date,
           description: tx.description,
-          subtitle: isFuture
-            ? 'Cashflow · Scheduled'
-            : tx.cardPaymentForCardId
-              ? 'Cashflow · Card Payment'
-              : 'Cashflow',
+          subtitle: tx.deficitBankTxId
+            ? 'Deficit Bank · Withdrawal'
+            : isFuture
+              ? 'Cashflow · Scheduled'
+              : tx.cardPaymentForCardId
+                ? 'Cashflow · Card Payment'
+                : 'Cashflow',
           signedDelta,
           isCreditLike: tx.type === 'inflow',
           isAdjustment: false,
           isFuture,
-          isLockedAutomation: Boolean(tx.automationId),
+          isLockedAutomation: Boolean(tx.automationId || tx.deficitBankTxId),
           isLoanInflow: Boolean(tx.isLoan && tx.type === 'inflow'),
           ...(tx.businessLoanId
             ? { businessName: 'Loan Business' }
@@ -913,6 +945,16 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
         ? cardLoans.filter((loan) => loan.sourceId === focusedCard.id)
         : [],
     [cardLoans, focusedCard]
+  );
+
+  const focusedCreditCardUpcomingLoans = useMemo(
+    () =>
+      focusedCard?.kind === 'credit'
+        ? allUpcomingRepaymentLoans.filter(
+            (loan) => loan.domain === 'card' && loan.sourceId === focusedCard.id
+          )
+        : [],
+    [allUpcomingRepaymentLoans, focusedCard]
   );
 
   const isFocusedAccountCashflowSynced = Boolean(resolvedFocusBankMetrics?.isDefault);
@@ -1513,6 +1555,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                 card={focusedCard}
                 metrics={resolvedFocusCreditMetrics}
                 cardLoans={focusedCreditCardLoans}
+                upcomingRepaymentLoans={focusedCreditCardUpcomingLoans}
                 todayKey={todayKey}
                 cashflowTransactions={transactions}
                 hiddenIds={hiddenIds}
@@ -2255,13 +2298,28 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                       onDeleteLoan={handleDeleteLoanFromSheet}
                     />
 
-                    {/* Top 3 Upcoming Repayments (Cards) */}
+                    {/* All Upcoming Repayments (Top 1 pinned to nearest card due) */}
                     <UpcomingRepaymentsSheet
-                      variant="cards"
-                      loans={cardLoans}
+                      variant="all"
+                      loans={allUpcomingRepaymentLoans}
                       todayKey={todayKey}
+                      showAll
+                      prioritizeNearestCardDue
                       onEditLoan={handleEditLoanFromSheet}
                       onDeleteLoan={handleDeleteLoanFromSheet}
+                    />
+
+                    {/* Upcoming Restoration (All Future Card Credit Limit Restorations) */}
+                    <UpcomingRestorationSheet
+                      cards={cards}
+                      financeTransactions={financeTransactions}
+                      cashflowTransactions={state.transactions}
+                      todayKey={todayKey}
+                      hiddenIds={hiddenIds}
+                      onSelectCard={(cardId) => {
+                        recordRecentUse('card', cardId);
+                        handleSelectFocus({ kind: 'card', id: cardId });
+                      }}
                     />
                   </>
                 ) : (
@@ -2282,11 +2340,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({
                       onDeleteLoan={handleDeleteLoanFromSheet}
                     />
 
-                    {/* Top 3 Upcoming Repayments (Friends) */}
+                    {/* All Upcoming Repayments (Friends) */}
                     <UpcomingRepaymentsSheet
                       variant="friends"
                       loans={friendLoans}
                       todayKey={todayKey}
+                      showAll
                       onEditLoan={handleEditLoanFromSheet}
                       onDeleteLoan={handleDeleteLoanFromSheet}
                     />

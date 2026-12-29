@@ -42,7 +42,7 @@ export interface FinanceLoanInstallment {
 
 export interface FinanceLoanItem {
   id: string;
-  domain: 'card' | 'friend';
+  domain: 'card' | 'friend' | 'app' | 'other';
   /** Origination / happening date (YYYY-MM-DD) */
   date: string;
   /** Loan label / description */
@@ -76,7 +76,14 @@ export interface FinanceLoanItem {
   interestPct?: number;
   /** Optional savings account where loan proceeds were stored */
   depositBankName?: string;
-  loanKindLabel: 'Cash Loan' | 'Credit Loan' | 'Friend Loan' | 'Business Loan';
+  loanKindLabel:
+    | 'Cash Loan'
+    | 'Credit Loan'
+    | 'Card Due'
+    | 'Loan App'
+    | 'Personal Loan'
+    | 'Friend Loan'
+    | 'Business Loan';
   installments: FinanceLoanInstallment[];
   paidInstallmentCount: number;
   /** True when all installments are settled */
@@ -862,6 +869,8 @@ export interface UpcomingRepaymentItem {
   isOverdue: boolean;
   isDueToday: boolean;
   countdownLabel: string;
+  /** Present when multiple unpaid dues for the same credit card on the same due date are merged */
+  mergedItems?: UpcomingRepaymentItem[];
 }
 
 function formatRepaymentCountdown(dayDiff: number): string {
@@ -873,15 +882,33 @@ function formatRepaymentCountdown(dayDiff: number): string {
   return `Due in ${dayDiff} days`;
 }
 
+export interface BuildUpcomingRepaymentsOptions {
+  /**
+   * When true, pins the nearest credit card due (`loan.domain === 'card'`)
+   * as Top 1 (index 0) while preserving chronological order for all remaining items.
+   */
+  prioritizeNearestCardDue?: boolean;
+  /**
+   * When true, merges all unpaid credit card dues belonging to the same card
+   * on the same due date into a single combined repayment item.
+   */
+  mergeCardDuesByDate?: boolean;
+}
+
 /**
  * Flattens all unpaid installments from the given loans into a chronologically
  * ordered list of upcoming repayments (earliest due date first, then highest amount).
+ * When `mergeCardDuesByDate` is enabled, combines same-card dues sharing a due date
+ * into 1 row per card per due date.
+ * When `prioritizeNearestCardDue` is enabled, moves the nearest credit card due
+ * to Top 1 so the featured repayment is always the soonest card due.
  */
 export function buildUpcomingRepayments(
   loans: FinanceLoanItem[],
-  todayKey: string
+  todayKey: string,
+  options?: BuildUpcomingRepaymentsOptions
 ): UpcomingRepaymentItem[] {
-  const items: UpcomingRepaymentItem[] = [];
+  const rawItems: UpcomingRepaymentItem[] = [];
 
   for (const loan of loans) {
     if (loan.isFullyPaid) continue;
@@ -896,7 +923,7 @@ export function buildUpcomingRepayments(
       const isOverdue = inst.isOverdue || (Number.isFinite(dayDiff) && dayDiff < 0);
       const isDueToday = inst.isDueToday || dayDiff === 0;
 
-      items.push({
+      rawItems.push({
         id: `${loan.id}__${inst.id}`,
         loanId: loan.id,
         loan,
@@ -913,6 +940,98 @@ export function buildUpcomingRepayments(
     }
   }
 
+  let items: UpcomingRepaymentItem[];
+
+  if (options?.mergeCardDuesByDate) {
+    const cardBuckets = new Map<string, UpcomingRepaymentItem[]>();
+    const nonCardItems: UpcomingRepaymentItem[] = [];
+
+    for (const item of rawItems) {
+      if (item.loan.domain === 'card') {
+        const key = `${item.loan.sourceId}::${item.dueDate}`;
+        const bucket = cardBuckets.get(key) ?? [];
+        bucket.push(item);
+        cardBuckets.set(key, bucket);
+      } else {
+        nonCardItems.push(item);
+      }
+    }
+
+    const mergedCardItems: UpcomingRepaymentItem[] = [];
+    for (const bucket of cardBuckets.values()) {
+      if (bucket.length === 1) {
+        mergedCardItems.push(bucket[0]);
+        continue;
+      }
+
+      bucket.sort((a, b) => {
+        if (b.amount !== a.amount) return b.amount - a.amount;
+        if (a.termIndex !== b.termIndex) return a.termIndex - b.termIndex;
+        if (a.loan.createdAt !== b.loan.createdAt) return a.loan.createdAt - b.loan.createdAt;
+        return a.id.localeCompare(b.id);
+      });
+
+      const lead = bucket[0];
+      const combinedAmount = roundPeso(bucket.reduce((sum, entry) => sum + entry.amount, 0));
+      const allBusiness = bucket.every((entry) => entry.loan.isBusinessLoan === true);
+      const earliestCreatedAt = Math.min(...bucket.map((entry) => entry.loan.createdAt));
+      const mergedId = `merged_card_due__${lead.loan.sourceId}__${lead.dueDate}`;
+      const mergedInstallment: FinanceLoanInstallment = {
+        id: mergedId,
+        termIndex: 1,
+        dueDate: lead.dueDate,
+        amount: combinedAmount,
+        isPaid: false,
+        isDueToday: bucket.some((entry) => entry.isDueToday),
+        isOverdue: bucket.some((entry) => entry.isOverdue),
+      };
+
+      const mergedLoan: FinanceLoanItem = {
+        id: mergedId,
+        domain: 'card',
+        date: lead.dueDate,
+        title: `${bucket.length} dues`,
+        sourceName: lead.loan.sourceName,
+        sourceId: lead.loan.sourceId,
+        cardPresetId: lead.loan.cardPresetId,
+        cardColor: lead.loan.cardColor,
+        ...(allBusiness ? { isBusinessLoan: true } : {}),
+        principalAmount: combinedAmount,
+        totalPayable: combinedAmount,
+        paidAmount: 0,
+        remainingAmount: combinedAmount,
+        months: 1,
+        loanKindLabel: 'Card Due',
+        installments: [mergedInstallment],
+        paidInstallmentCount: 0,
+        isFullyPaid: false,
+        progressRatio: 0,
+        nextDueDate: lead.dueDate,
+        createdAt: earliestCreatedAt,
+      };
+
+      mergedCardItems.push({
+        id: mergedId,
+        loanId: mergedId,
+        loan: mergedLoan,
+        installment: mergedInstallment,
+        dueDate: lead.dueDate,
+        amount: combinedAmount,
+        termIndex: 1,
+        totalTerms: 1,
+        dayDiff: lead.dayDiff,
+        isOverdue: mergedInstallment.isOverdue,
+        isDueToday: mergedInstallment.isDueToday,
+        countdownLabel: lead.countdownLabel,
+        mergedItems: bucket,
+      });
+    }
+
+    items = [...mergedCardItems, ...nonCardItems];
+  } else {
+    items = rawItems;
+  }
+
   items.sort((a, b) => {
     if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
     if (b.amount !== a.amount) return b.amount - a.amount;
@@ -920,6 +1039,14 @@ export function buildUpcomingRepayments(
     if (a.loan.createdAt !== b.loan.createdAt) return a.loan.createdAt - b.loan.createdAt;
     return a.id.localeCompare(b.id);
   });
+
+  if (options?.prioritizeNearestCardDue && items.length > 1) {
+    const nearestCardIdx = items.findIndex((item) => item.loan.domain === 'card');
+    if (nearestCardIdx > 0) {
+      const [nearestCard] = items.splice(nearestCardIdx, 1);
+      items.unshift(nearestCard);
+    }
+  }
 
   return items;
 }
@@ -1141,6 +1268,657 @@ export function buildBusinessCreditLoans(params: {
         ...progress,
       });
     }
+  }
+
+  return sortLoansForDisplay(loans);
+}
+
+/**
+ * Extracts EVERY repayment obligation the user owes across the entire workspace
+ * without double-counting, combining:
+ * 1. Credit Card Cash Loans & Card-funded Business Loans (`buildCardLoans`)
+ * 2. Regular Credit Card Charges & Card Installments (FIFO-adjusted unpaid balances)
+ * 3. Sell Business Credit-Card-Funded Batches
+ * 4. Unlinked Cashflow Credit Card Outflows
+ * 5. Loan/Debt-App-funded Business Loans
+ * 6. Personal Loan/Debt-App & Other Non-Card/Non-Friend Cashflow Loans & Debt-App Outflows
+ * 7. Personal Friend Borrowing Repayments (excludes Business Loan borrower inflows)
+ */
+export function buildAllUpcomingRepaymentLoans(params: {
+  cards: UserCard[];
+  apps: UserApp[];
+  friends: UserFriend[];
+  transactions: Transaction[];
+  financeTransactions: FinanceBankTransaction[];
+  businessLoans?: BusinessLoanRecord[];
+  sellBusinesses?: SellBusinessRecord[];
+  todayKey: string;
+  hiddenIds?: Set<string>;
+}): FinanceLoanItem[] {
+  const {
+    cards,
+    apps,
+    friends,
+    transactions,
+    financeTransactions,
+    businessLoans = [],
+    sellBusinesses = [],
+    todayKey,
+    hiddenIds,
+  } = params;
+
+  const creditCards = cards.filter((c) => c.kind === 'credit');
+  const creditCardMap = new Map(creditCards.map((c) => [c.id, c]));
+  const savingsApps = apps.filter((a) => a.kind === 'savings');
+  const savingsAppMap = new Map(savingsApps.map((a) => [a.id, a]));
+  const appMap = new Map(apps.map((a) => [a.id, a]));
+  const debtAppMap = new Map(apps.filter((a) => a.kind === 'debt').map((a) => [a.id, a]));
+  const friendMap = new Map(friends.map((f) => [f.id, f]));
+  const txById = new Map(transactions.map((t) => [t.id, t]));
+  const finById = new Map(financeTransactions.map((ft) => [ft.id, ft]));
+
+  const loans: FinanceLoanItem[] = [];
+  const capturedCashflowTxIds = new Set<string>();
+  const capturedLoanGroupIds = new Set<string>();
+
+  // -------------------------------------------------------------------------
+  // 1. All Card Cash Loans, Cashflow Card Loans, and Card-Funded Business Loans
+  // -------------------------------------------------------------------------
+  const baseCardLoans = buildCardLoans({
+    creditCards,
+    financeTransactions,
+    transactions,
+    savingsApps,
+    allApps: apps,
+    friends,
+    businessLoans,
+    todayKey,
+    hiddenIds,
+  });
+  loans.push(...baseCardLoans);
+
+  // Track Cashflow IDs and loanGroupIds already captured by baseCardLoans
+  const nonBusinessCashflowTxs = transactions.filter(
+    (tx) => !tx.businessLoanId && !tx.sellBusinessId
+  );
+  const mainCashflowIndex = buildMainCashflowIndex(nonBusinessCashflowTxs);
+  const fullCashflowIndex = buildMainCashflowIndex(transactions);
+
+  for (const loan of baseCardLoans) {
+    for (const inst of loan.installments) {
+      capturedCashflowTxIds.add(inst.id);
+      const tx = txById.get(inst.id);
+      if (tx?.loanGroupId) capturedLoanGroupIds.add(tx.loanGroupId);
+    }
+  }
+
+  for (const ft of financeTransactions) {
+    if (ft.linkedCashflowTxId) capturedCashflowTxIds.add(ft.linkedCashflowTxId);
+    if (ft.cashLoanInflowTxId) capturedCashflowTxIds.add(ft.cashLoanInflowTxId);
+    const linked = findLinkedMainCashflowTransaction(ft, fullCashflowIndex);
+    if (linked) capturedCashflowTxIds.add(linked.id);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. Regular Credit Card Charges & Non-Cash-Loan Card Installments (FIFO exact)
+  // -------------------------------------------------------------------------
+  const cardEntryStatusByCardId = new Map<string, Map<string, string>>();
+  for (const card of creditCards) {
+    const fullMetrics = computeIsolatedCreditCardMetrics(
+      card,
+      financeTransactions,
+      todayKey,
+      transactions,
+      hiddenIds
+    );
+    cardEntryStatusByCardId.set(card.id, fullMetrics.entryStatusMap);
+
+    // Mirror exact FIFO payment allocation across all card charges so partial payments
+    // accurately reduce the remaining unpaid amount on regular card charges.
+    const cardEntries = financeTransactions.filter((ft) => ft.bankAppId === card.id);
+    const allCardCharges: FinanceBankTransaction[] = [];
+    let totalPayments = 0;
+    for (const ft of cardEntries) {
+      if (ft.hidden) continue;
+      if (ft.delta < 0) {
+        allCardCharges.push(ft);
+      } else if (ft.delta > 0) {
+        totalPayments = roundPeso(totalPayments + ft.delta);
+      }
+    }
+
+    const resolveDueDate = (ch: FinanceBankTransaction): string => {
+      const linkedTx = findLinkedMainCashflowTransaction(ch, fullCashflowIndex);
+      return linkedTx?.date ?? ch.dueDate ?? computeCreditCardChargeDueDate(card, ch.date);
+    };
+
+    allCardCharges.sort((a, b) => {
+      const aDue = resolveDueDate(a);
+      const bDue = resolveDueDate(b);
+      if (aDue !== bDue) return aDue < bDue ? -1 : 1;
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+      return a.id.localeCompare(b.id);
+    });
+
+    let remainingPaymentPool = totalPayments;
+    const remainingByChargeId = new Map<string, number>();
+
+    for (const ch of allCardCharges) {
+      const linkedTx = findLinkedMainCashflowTransaction(ch, fullCashflowIndex);
+      if (isMainCashflowTransactionPaid(linkedTx, todayKey, hiddenIds)) {
+        remainingByChargeId.set(ch.id, 0);
+        continue;
+      }
+      const chargeAmt = roundPeso(Math.abs(ch.delta));
+      let remaining = chargeAmt;
+      if (remainingPaymentPool > 0) {
+        const applied = Math.min(remainingPaymentPool, remaining);
+        remaining = roundPeso(remaining - applied);
+        remainingPaymentPool = roundPeso(remainingPaymentPool - applied);
+      }
+      remainingByChargeId.set(ch.id, remaining);
+    }
+
+    const regularCharges = allCardCharges.filter(
+      (ft) =>
+        ft.isCashLoan !== true &&
+        !ft.businessLoanId &&
+        !ft.sellBusinessId &&
+        !ft.id.startsWith('bl_fin_') &&
+        !ft.id.startsWith('sb_fin_')
+    );
+
+    if (regularCharges.length === 0) continue;
+
+    const groupedRegular = new Map<string, FinanceBankTransaction[]>();
+    const standaloneRegular: FinanceBankTransaction[] = [];
+
+    for (const entry of regularCharges) {
+      if (entry.installmentGroupId) {
+        const list = groupedRegular.get(entry.installmentGroupId) ?? [];
+        list.push(entry);
+        groupedRegular.set(entry.installmentGroupId, list);
+      } else {
+        standaloneRegular.push(entry);
+      }
+    }
+
+    const pushRegularCardGroup = (groupKey: string, entries: FinanceBankTransaction[]) => {
+      const sorted = [...entries].sort((a, b) => {
+        const idxA = a.installmentIndex ?? 1;
+        const idxB = b.installmentIndex ?? 1;
+        if (idxA !== idxB) return idxA - idxB;
+        const dueA = resolveDueDate(a);
+        const dueB = resolveDueDate(b);
+        if (dueA !== dueB) return dueA.localeCompare(dueB);
+        return a.createdAt - b.createdAt;
+      });
+
+      const first = sorted[0];
+      const installments: FinanceLoanInstallment[] = sorted.map((item, idx) => {
+        const linkedTx = findLinkedMainCashflowTransaction(item, mainCashflowIndex);
+        const resolvedDueDate =
+          linkedTx?.date ?? item.dueDate ?? computeCreditCardChargeDueDate(card, item.date);
+        const remainingAmt = remainingByChargeId.get(item.id) ?? roundPeso(Math.abs(item.delta));
+        const isPaid =
+          fullMetrics.entryStatusMap.get(item.id) === 'paid' || remainingAmt <= 0.005;
+        const amount = isPaid ? roundPeso(Math.abs(item.delta)) : remainingAmt;
+        const isDueToday = !isPaid && resolvedDueDate === todayKey;
+        const isOverdue = !isPaid && resolvedDueDate < todayKey;
+
+        return {
+          id: item.id,
+          termIndex: item.installmentIndex ?? idx + 1,
+          dueDate: resolvedDueDate,
+          amount,
+          ...(item.interestPct && item.interestPct > 0
+            ? { interestPct: item.interestPct }
+            : {}),
+          isPaid,
+          isDueToday,
+          isOverdue,
+        };
+      });
+
+      installments.sort((a, b) =>
+        a.dueDate !== b.dueDate
+          ? a.dueDate.localeCompare(b.dueDate)
+          : a.termIndex - b.termIndex
+      );
+
+      const sumDue = roundPeso(installments.reduce((s, i) => s + i.amount, 0));
+      const principalAmount = roundPeso(
+        first.principalAmount !== undefined && first.principalAmount > 0
+          ? first.principalAmount
+          : sumDue
+      );
+      const months = Math.max(installments.length, first.installmentTerms ?? 1);
+      const baseTitle =
+        (first.note ? stripTrailingParen(first.note) : '') ||
+        (first.category && first.category !== 'Card Charge' ? first.category : '') ||
+        'Card Due';
+      const progress = computeProgressFields(installments, principalAmount);
+      if (progress.isFullyPaid) return;
+
+      loans.push({
+        id: `fin_card_due_${card.id}_${groupKey}`,
+        domain: 'card',
+        date: first.date,
+        title: baseTitle,
+        sourceName: card.name,
+        sourceId: card.id,
+        cardPresetId: card.presetId,
+        cardColor: card.variantColor,
+        principalAmount,
+        months,
+        ...(first.interestPct && first.interestPct > 0
+          ? { interestPct: first.interestPct }
+          : {}),
+        loanKindLabel: months > 1 ? 'Credit Loan' : 'Card Due',
+        installments,
+        editRef: {
+          kind: 'finance_card_entry',
+          cardId: card.id,
+          entryId: first.id,
+        },
+        createdAt: first.createdAt,
+        ...progress,
+      });
+    };
+
+    for (const [groupId, items] of groupedRegular.entries()) {
+      pushRegularCardGroup(groupId, items);
+    }
+    for (const item of standaloneRegular) {
+      pushRegularCardGroup(item.id, [item]);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Sell Business Credit-Card-Funded Batches
+  // -------------------------------------------------------------------------
+  for (const biz of sellBusinesses) {
+    for (const batch of biz.batches) {
+      const card = creditCardMap.get(batch.cardId);
+      if (!card) continue;
+
+      const metrics = computeSellBatchMetrics(batch);
+      if (metrics.totalCost <= 0) continue;
+
+      const cfId = `sb_cf_${batch.id}`;
+      const finId = `sb_fin_${batch.id}`;
+      const cfOut = txById.get(cfId);
+      const finEntry = finById.get(finId);
+
+      if (cfOut && (cfOut.hidden || hiddenIds?.has(cfOut.id))) continue;
+      if (cfOut) capturedCashflowTxIds.add(cfOut.id);
+
+      const dueDate =
+        cfOut?.date ??
+        finEntry?.dueDate ??
+        computeCreditCardChargeDueDate(card, batch.purchaseDate);
+      const amount = roundPeso(
+        cfOut?.amount ?? (finEntry ? Math.abs(finEntry.delta) : metrics.totalCost)
+      );
+      if (amount <= 0) continue;
+
+      const entryStatusMap = cardEntryStatusByCardId.get(card.id);
+      const isPaid = cfOut
+        ? isMainCashflowTransactionPaid(cfOut, todayKey, hiddenIds)
+        : finEntry
+          ? entryStatusMap?.get(finId) === 'paid'
+          : dueDate <= todayKey;
+
+      if (isPaid) continue;
+
+      const installment: FinanceLoanInstallment = {
+        id: cfOut?.id ?? finId,
+        termIndex: 1,
+        dueDate,
+        amount,
+        isPaid: false,
+        isDueToday: dueDate === todayKey,
+        isOverdue: dueDate < todayKey,
+      };
+      const progress = computeProgressFields([installment], amount);
+
+      loans.push({
+        id: `sell_credit_batch_${biz.id}_${batch.id}`,
+        domain: 'card',
+        date: batch.purchaseDate,
+        title: `${biz.name} · Batch #${batch.batchNumber}`,
+        sourceName: card.name,
+        sourceId: card.id,
+        businessName: biz.name,
+        cardPresetId: card.presetId,
+        cardColor: card.variantColor,
+        isBusinessLoan: true,
+        principalAmount: amount,
+        months: 1,
+        loanKindLabel: 'Credit Loan',
+        installments: [installment],
+        createdAt: batch.createdAt,
+        ...progress,
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Business Loans Funded by a Loan / Debt App
+  // -------------------------------------------------------------------------
+  for (const bizLoan of businessLoans) {
+    if (bizLoan.fundingSourceKind !== 'app') continue;
+    const app = appMap.get(bizLoan.fundingSourceId);
+    const source = resolveFundingSource('app', bizLoan.fundingSourceId, creditCards, apps);
+    const schedule = computeBusinessLoanSchedule({
+      principalAmount: bizLoan.principalAmount,
+      happeningDate: bizLoan.happeningDate,
+      cardInterestPct: bizLoan.cardInterestPct,
+      profitInterestPct: bizLoan.profitInterestPct,
+      terms: bizLoan.terms,
+      source,
+    });
+
+    const syncedOutflows = schedule.items
+      .map((item) => txById.get(`bl_cf_out_${bizLoan.id}_${item.termIndex}`))
+      .filter((t): t is Transaction => Boolean(t));
+
+    if (
+      syncedOutflows.length > 0 &&
+      syncedOutflows.every((t) => Boolean(t.hidden || hiddenIds?.has(t.id)))
+    ) {
+      continue;
+    }
+
+    const installments: FinanceLoanInstallment[] = schedule.items.map((item) => {
+      const outflowTxId = `bl_cf_out_${bizLoan.id}_${item.termIndex}`;
+      const outflowTx = txById.get(outflowTxId);
+      if (outflowTx) capturedCashflowTxIds.add(outflowTx.id);
+      const effectiveDueDate = outflowTx?.date ?? item.dueDate;
+      const isPaid = outflowTx
+        ? isMainCashflowTransactionPaid(outflowTx, todayKey, hiddenIds)
+        : effectiveDueDate <= todayKey;
+
+      return {
+        id: outflowTx?.id ?? outflowTxId,
+        termIndex: item.termIndex,
+        dueDate: effectiveDueDate,
+        amount: roundPeso(outflowTx?.amount ?? item.outflowAmount),
+        ...(bizLoan.cardInterestPct > 0 ? { interestPct: bizLoan.cardInterestPct } : {}),
+        isPaid,
+        isDueToday: !isPaid && effectiveDueDate === todayKey,
+        isOverdue: !isPaid && effectiveDueDate < todayKey,
+      };
+    });
+
+    const progress = computeProgressFields(installments, bizLoan.principalAmount);
+    if (progress.isFullyPaid) continue;
+
+    const friend = friendMap.get(bizLoan.borrowerFriendId);
+    const borrowerName = friend?.name;
+    const sourceName = app?.name ?? 'Loan App';
+    const baseTitle =
+      bizLoan.name.trim() ||
+      (borrowerName ? `${borrowerName} · Business Loan` : 'Business Loan');
+
+    loans.push({
+      id: `biz_app_loan_${bizLoan.id}`,
+      domain: 'app',
+      date: bizLoan.happeningDate,
+      title: baseTitle,
+      sourceName,
+      sourceId: bizLoan.fundingSourceId,
+      ...(borrowerName ? { borrowerName } : {}),
+      ...(app ? { fundingApp: app } : {}),
+      isBusinessLoan: true,
+      principalAmount: roundPeso(bizLoan.principalAmount),
+      months: schedule.terms,
+      ...(bizLoan.cardInterestPct > 0 ? { interestPct: bizLoan.cardInterestPct } : {}),
+      loanKindLabel: 'Business Loan',
+      installments,
+      editRef: { kind: 'business_loan', businessLoanId: bizLoan.id },
+      createdAt: bizLoan.createdAt,
+      ...progress,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Personal Friend Borrowing Repayments (excludes Business Loan borrower inflows)
+  // -------------------------------------------------------------------------
+  const personalFriendLoans = buildFriendLoans({
+    friends,
+    transactions: nonBusinessCashflowTxs.filter(
+      (tx) =>
+        !capturedCashflowTxIds.has(tx.id) &&
+        !(tx.loanGroupId && capturedLoanGroupIds.has(tx.loanGroupId))
+    ),
+    savingsApps,
+    allApps: apps,
+    creditCards,
+    businessLoans: [],
+    todayKey,
+    hiddenIds,
+  });
+  for (const fl of personalFriendLoans) {
+    loans.push(fl);
+    for (const inst of fl.installments) {
+      capturedCashflowTxIds.add(inst.id);
+      const tx = txById.get(inst.id);
+      if (tx?.loanGroupId) capturedLoanGroupIds.add(tx.loanGroupId);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Remaining Cashflow Repayments:
+  //    - Unlinked non-loan Credit Card outflows (`cardId` in creditCardMap)
+  //    - Personal Loan / Debt App loans (`isLoan || loanGroupId` or tagged with a `debt` app)
+  //    - Standalone personal loans
+  // -------------------------------------------------------------------------
+  const remainingTxs = nonBusinessCashflowTxs.filter((tx) => {
+    if (tx.hidden || hiddenIds?.has(tx.id)) return false;
+    if (tx.linkedFinanceTxId) return false;
+    if (capturedCashflowTxIds.has(tx.id)) return false;
+    if (tx.loanGroupId && capturedLoanGroupIds.has(tx.loanGroupId)) return false;
+    if (tx.sourceKind === 'friend') return false;
+    return true;
+  });
+
+  const extraGrouped = new Map<string, Transaction[]>();
+  const extraStandaloneCardOutflows: Transaction[] = [];
+  const extraStandaloneLoanOutflows: Transaction[] = [];
+
+  for (const tx of remainingTxs) {
+    const isCardTx = Boolean(tx.cardId && creditCardMap.has(tx.cardId));
+    const isDebtAppTx =
+      (tx.paymentMethodAppId !== undefined && debtAppMap.has(tx.paymentMethodAppId)) ||
+      (tx.sourceKind === 'app' && tx.sourceId !== undefined && debtAppMap.has(tx.sourceId));
+    const isLoanTx = Boolean(tx.isLoan || tx.loanGroupId);
+
+    if (tx.loanGroupId && isLoanTx) {
+      const list = extraGrouped.get(tx.loanGroupId) ?? [];
+      list.push(tx);
+      extraGrouped.set(tx.loanGroupId, list);
+    } else if (tx.type === 'outflow' && !tx.isCreditDisplayOnly && !tx.isCardCreditCharge) {
+      if (isCardTx) {
+        extraStandaloneCardOutflows.push(tx);
+      } else if (isLoanTx || isDebtAppTx) {
+        extraStandaloneLoanOutflows.push(tx);
+      }
+    }
+  }
+
+  for (const [groupId, groupTxs] of extraGrouped.entries()) {
+    const happeningTx = groupTxs.find((t) => t.type === 'inflow');
+    const dueTxs = groupTxs
+      .filter((t) => t.type === 'outflow' && !t.isCreditDisplayOnly)
+      .sort((a, b) =>
+        a.date !== b.date ? a.date.localeCompare(b.date) : a.createdAt - b.createdAt
+      );
+    if (dueTxs.length === 0) continue;
+
+    const anchor = happeningTx ?? dueTxs[0];
+    const debtAppId =
+      (anchor.paymentMethodAppId && debtAppMap.has(anchor.paymentMethodAppId)
+        ? anchor.paymentMethodAppId
+        : undefined) ??
+      (anchor.sourceKind === 'app' && anchor.sourceId && debtAppMap.has(anchor.sourceId)
+        ? anchor.sourceId
+        : undefined) ??
+      dueTxs.find((d) => d.paymentMethodAppId && debtAppMap.has(d.paymentMethodAppId))
+        ?.paymentMethodAppId ??
+      dueTxs.find((d) => d.sourceKind === 'app' && d.sourceId && debtAppMap.has(d.sourceId))
+        ?.sourceId;
+    const matchedApp = debtAppId ? debtAppMap.get(debtAppId) : undefined;
+
+    const installments: FinanceLoanInstallment[] = dueTxs.map((due, idx) => {
+      const isPaid = isMainCashflowTransactionPaid(due, todayKey, hiddenIds);
+      return {
+        id: due.id,
+        termIndex: idx + 1,
+        dueDate: due.date,
+        amount: roundPeso(Math.abs(due.amount)),
+        ...(due.loanInterestPct && due.loanInterestPct > 0
+          ? { interestPct: due.loanInterestPct }
+          : {}),
+        isPaid,
+        isDueToday: !isPaid && due.date === todayKey,
+        isOverdue: !isPaid && due.date < todayKey,
+      };
+    });
+
+    const sumDue = roundPeso(installments.reduce((s, i) => s + i.amount, 0));
+    const principalAmount = roundPeso(
+      happeningTx?.loanPrincipalAmount ??
+        happeningTx?.amount ??
+        dueTxs[0]?.loanPrincipalAmount ??
+        sumDue
+    );
+    const progress = computeProgressFields(installments, principalAmount);
+    if (progress.isFullyPaid) continue;
+
+    const months = Math.max(
+      installments.length,
+      happeningTx?.loanTerms ?? dueTxs[0]?.loanTerms ?? 1
+    );
+    const firstInterest = dueTxs.find((d) => (d.loanInterestPct ?? 0) > 0)?.loanInterestPct;
+    const depositBankId = happeningTx?.loanDepositBankId ?? happeningTx?.paymentMethodAppId;
+    const depositBank = depositBankId ? savingsAppMap.get(depositBankId) : undefined;
+    const sourceName = matchedApp?.name ?? 'Personal Loan';
+    const baseTitle =
+      (happeningTx?.description ? stripTrailingParen(happeningTx.description) : '') ||
+      (dueTxs[0]?.description ? stripTrailingParen(dueTxs[0].description) : '') ||
+      sourceName;
+
+    loans.push({
+      id: `cf_extra_loan_${groupId}`,
+      domain: matchedApp ? 'app' : 'other',
+      date: happeningTx?.date ?? dueTxs[0].date,
+      title: baseTitle,
+      sourceName,
+      sourceId: matchedApp?.id ?? groupId,
+      ...(matchedApp ? { fundingApp: matchedApp } : {}),
+      principalAmount,
+      months,
+      ...(firstInterest && firstInterest > 0 ? { interestPct: firstInterest } : {}),
+      ...(depositBank ? { depositBankName: depositBank.name } : {}),
+      loanKindLabel: matchedApp ? 'Loan App' : 'Personal Loan',
+      installments,
+      editRef: { kind: 'cashflow_tx', transactionId: anchor.id },
+      createdAt: anchor.createdAt,
+      ...progress,
+    });
+  }
+
+  for (const tx of extraStandaloneCardOutflows) {
+    if (!tx.cardId) continue;
+    const card = creditCardMap.get(tx.cardId);
+    if (!card) continue;
+    if (isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) continue;
+
+    const amount = roundPeso(Math.abs(tx.amount));
+    if (amount <= 0) continue;
+
+    const installment: FinanceLoanInstallment = {
+      id: tx.id,
+      termIndex: 1,
+      dueDate: tx.date,
+      amount,
+      isPaid: false,
+      isDueToday: tx.date === todayKey,
+      isOverdue: tx.date < todayKey,
+    };
+    const progress = computeProgressFields([installment], amount);
+
+    loans.push({
+      id: `cf_card_due_${tx.id}`,
+      domain: 'card',
+      date: tx.date,
+      title: stripTrailingParen(tx.description) || 'Card Due',
+      sourceName: card.name,
+      sourceId: card.id,
+      cardPresetId: card.presetId,
+      cardColor: card.variantColor,
+      principalAmount: amount,
+      months: 1,
+      loanKindLabel: 'Card Due',
+      installments: [installment],
+      editRef: { kind: 'cashflow_tx', transactionId: tx.id },
+      createdAt: tx.createdAt,
+      ...progress,
+    });
+  }
+
+  for (const tx of extraStandaloneLoanOutflows) {
+    if (isMainCashflowTransactionPaid(tx, todayKey, hiddenIds)) continue;
+
+    const amount = roundPeso(Math.abs(tx.amount));
+    if (amount <= 0) continue;
+
+    const debtAppId =
+      (tx.paymentMethodAppId && debtAppMap.has(tx.paymentMethodAppId)
+        ? tx.paymentMethodAppId
+        : undefined) ??
+      (tx.sourceKind === 'app' && tx.sourceId && debtAppMap.has(tx.sourceId)
+        ? tx.sourceId
+        : undefined);
+    const matchedApp = debtAppId ? debtAppMap.get(debtAppId) : undefined;
+    const sourceName = matchedApp?.name ?? 'Personal Loan';
+
+    const installment: FinanceLoanInstallment = {
+      id: tx.id,
+      termIndex: 1,
+      dueDate: tx.date,
+      amount,
+      ...(tx.loanInterestPct && tx.loanInterestPct > 0
+        ? { interestPct: tx.loanInterestPct }
+        : {}),
+      isPaid: false,
+      isDueToday: tx.date === todayKey,
+      isOverdue: tx.date < todayKey,
+    };
+    const principalAmount = roundPeso(tx.loanPrincipalAmount ?? amount);
+    const progress = computeProgressFields([installment], principalAmount);
+
+    loans.push({
+      id: `cf_extra_loan_single_${tx.id}`,
+      domain: matchedApp ? 'app' : 'other',
+      date: tx.date,
+      title: stripTrailingParen(tx.description) || sourceName,
+      sourceName,
+      sourceId: matchedApp?.id ?? tx.id,
+      ...(matchedApp ? { fundingApp: matchedApp } : {}),
+      principalAmount,
+      months: Math.max(1, tx.loanTerms ?? 1),
+      ...(tx.loanInterestPct && tx.loanInterestPct > 0
+        ? { interestPct: tx.loanInterestPct }
+        : {}),
+      loanKindLabel: matchedApp ? 'Loan App' : 'Personal Loan',
+      installments: [installment],
+      editRef: { kind: 'cashflow_tx', transactionId: tx.id },
+      createdAt: tx.createdAt,
+      ...progress,
+    });
   }
 
   return sortLoansForDisplay(loans);

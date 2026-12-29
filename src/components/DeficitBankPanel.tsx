@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -14,7 +14,8 @@ import {
   LowestBalanceInfo,
   TransactionType,
 } from '../types/ledger';
-import { formatPeso } from '../utils/currency';
+import { formatPeso, parseNumericInput } from '../utils/currency';
+import { isValidDateKey } from '../utils/date';
 import { formatShortDueDate } from '../utils/paymentPriority';
 import {
   computeDeficitBankLedger,
@@ -25,6 +26,7 @@ import {
 interface DeficitBankGreenCardProps {
   transactions: DeficitBankTransaction[];
   lowestPoint: LowestBalanceInfo | null;
+  nearestDeficitPoint?: LowestBalanceInfo | null;
   businessProfit?: number;
   interactive?: boolean;
   onOpenCashflow?: (initialAction?: TransactionType) => void;
@@ -33,6 +35,7 @@ interface DeficitBankGreenCardProps {
 export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
   transactions,
   lowestPoint,
+  nearestDeficitPoint = null,
   businessProfit = 0,
   interactive = true,
   onOpenCashflow,
@@ -43,19 +46,28 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
     [transactions, goalAmount, businessProfit]
   );
 
-  const deficitDateText =
-    lowestPoint && lowestPoint.balance < 0
-      ? formatShortDueDate(lowestPoint.date, true)
-      : null;
+  const firstDeficitDateText =
+    nearestDeficitPoint && nearestDeficitPoint.balance < 0
+      ? formatShortDueDate(nearestDeficitPoint.date, true)
+      : lowestPoint && lowestPoint.balance < 0
+        ? formatShortDueDate(lowestPoint.date, true)
+        : null;
 
-  const progressCaption =
+  const remainingText =
     summary.goalAmount <= 0
-      ? 'No future deficit recorded'
+      ? 'No deficit'
       : summary.isGoalMet
         ? summary.excessOverGoal > 0
-          ? `Goal covered · +${formatPeso(summary.excessOverGoal)} buffer`
-          : 'Goal covered'
-        : `${formatPeso(summary.remainingToGoal)} left to cover peak deficit`;
+          ? `+${formatPeso(summary.excessOverGoal)}`
+          : 'Covered'
+        : `${formatPeso(summary.remainingToGoal)} left`;
+
+  const rightAmountText =
+    summary.businessProfit > 0
+      ? `+${formatPeso(summary.businessProfit)}`
+      : summary.businessProfit < 0
+        ? `−${formatPeso(Math.abs(summary.businessProfit))}`
+        : formatPeso(0);
 
   return (
     <div
@@ -72,7 +84,7 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
             }
           : undefined
       }
-      className={`relative overflow-hidden rounded-[22px] p-4 sm:p-5 text-white bg-gradient-to-br from-[#0F8A5F] via-[#139B6A] to-[#0B6B4A] border border-white/25 shadow-[0_14px_32px_-12px_rgba(11,107,74,0.48)] ${
+      className={`relative overflow-hidden rounded-[20px] px-3.5 py-3 sm:px-4 sm:py-3.5 text-white bg-gradient-to-br from-[#0F8A5F] via-[#139B6A] to-[#0B6B4A] border border-white/25 shadow-[0_12px_28px_-12px_rgba(11,107,74,0.45)] ${
         interactive
           ? 'cursor-pointer transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.99]'
           : ''
@@ -80,74 +92,67 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.22),transparent_58%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.2),transparent_58%)]"
       />
 
-      <div className="relative z-10">
-        {/* Top Row: Identity + Quick Action */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-              <PiggyBank className="w-4.5 h-4.5 text-white" />
+      <div className="relative z-10 space-y-2.5">
+        {/* Compact Header: Identity + Nearest First Deficit Date + Quick Add */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+              <PiggyBank className="w-3.5 h-3.5 text-white" />
             </span>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-[-0.01em] text-white leading-tight">
+            <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+              <span className="text-[13px] font-semibold tracking-[-0.01em] text-white shrink-0">
                 Deficit Bank
-              </div>
-              <div className="text-[11px] text-emerald-100/85 truncate mt-0.5">
-                {deficitDateText
-                  ? `Auto goal · Peak deficit on ${deficitDateText}`
-                  : 'Auto goal · Highest deficit record'}
-              </div>
+              </span>
+              {firstDeficitDateText && (
+                <span className="text-[11px] font-mono tabular-nums text-emerald-100/90 truncate">
+                  · {firstDeficitDateText}
+                </span>
+              )}
             </div>
           </div>
 
           {interactive && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                aria-label="Add to Deficit Bank"
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenCashflow?.('inflow');
                 }}
-                className="h-9 px-3 rounded-xl bg-white/18 hover:bg-white/26 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                className="w-7 h-7 rounded-lg bg-white/18 hover:bg-white/28 border border-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Add</span>
+                <Plus className="w-3.5 h-3.5" />
               </button>
-              <span
-                aria-hidden="true"
-                className="w-8 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white/90"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </span>
+              <ChevronRight className="w-4 h-4 text-white/80" aria-hidden="true" />
             </div>
           )}
         </div>
 
-        {/* Balance + Automated Goal */}
-        <div className="mt-4 flex items-end justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-[11px] font-medium text-emerald-100/80">Saved balance</div>
-            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums tracking-[-0.03em] leading-tight mt-0.5">
-              {formatPeso(summary.currentBalance)}
-            </div>
+        {/* Total + Goal */}
+        <div className="flex items-baseline justify-between gap-3">
+          <div className="text-xl sm:text-2xl font-bold font-mono tabular-nums tracking-[-0.03em] leading-none truncate">
+            {formatPeso(summary.combinedCoverage)}
           </div>
-
-          <div className="text-right shrink-0">
-            <div className="text-[11px] font-medium text-emerald-100/80">Auto goal</div>
-            <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5">
+          <div className="flex items-baseline gap-1 text-right shrink-0">
+            <span className="text-[10px] font-medium text-emerald-100/80 uppercase tracking-wide">
+              Goal
+            </span>
+            <span className="text-xs sm:text-sm font-bold font-mono tabular-nums text-white">
               {formatPeso(summary.goalAmount)}
-            </div>
+            </span>
           </div>
         </div>
 
-        {/* Straight Horizontal Dual-Stream Liquid Tube */}
-        <div className="mt-3.5">
+        {/* Dual-Stream Progress Tube + Left/Right Amounts + Remaining */}
+        <div className="space-y-1.5">
           <div
             className="deficit-liquid-tube"
             role="progressbar"
-            aria-label="Combined Deficit Bank savings and business profit coverage toward peak deficit goal"
+            aria-label="Deficit Bank progress toward goal"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={summary.progressPct}
@@ -177,34 +182,16 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
             )}
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-emerald-50/95">
-            <span className="truncate">{progressCaption}</span>
-            <span className="font-mono tabular-nums font-semibold shrink-0">
-              {summary.goalAmount > 0
-                ? `${summary.progressPct}%`
-                : `${summary.rows.length} ${summary.rows.length === 1 ? 'entry' : 'entries'}`}
-            </span>
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums font-semibold">
+            <span className="text-white truncate">{formatPeso(summary.currentBalance)}</span>
+            <span className="text-[#FEF08A] truncate text-right">{rightAmountText}</span>
           </div>
 
-          <div className="mt-1.5 pt-1.5 border-t border-white/15 flex items-center justify-between gap-3 text-[11px]">
-            <div className="min-w-0 truncate text-emerald-100/95">
-              <span>Saved</span>
-              <span aria-hidden="true" className="mx-1 opacity-70">·</span>
-              <span className="font-mono tabular-nums font-semibold text-white">
-                {formatPeso(summary.currentBalance)}
-              </span>
-            </div>
-            <div className="min-w-0 truncate text-right text-[#FEF08A]">
-              <span>Business profit</span>
-              <span aria-hidden="true" className="mx-1 opacity-75">·</span>
-              <span className="font-mono tabular-nums font-semibold text-[#FEF9C3]">
-                {summary.businessProfit > 0
-                  ? `+${formatPeso(summary.businessProfit)}`
-                  : summary.businessProfit < 0
-                    ? `−${formatPeso(Math.abs(summary.businessProfit))}`
-                    : formatPeso(0)}
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-50/90">
+            <span className="font-mono tabular-nums truncate">{remainingText}</span>
+            <span className="font-mono tabular-nums font-semibold shrink-0">
+              {summary.progressPct}%
+            </span>
           </div>
         </div>
       </div>
@@ -215,6 +202,7 @@ export const DeficitBankGreenCard: React.FC<DeficitBankGreenCardProps> = ({
 interface DeficitBankCashflowViewProps {
   transactions: DeficitBankTransaction[];
   lowestPoint: LowestBalanceInfo | null;
+  nearestDeficitPoint?: LowestBalanceInfo | null;
   businessProfit?: number;
   todayKey: string;
   initialType?: TransactionType;
@@ -239,6 +227,7 @@ interface DeficitBankCashflowViewProps {
 export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = ({
   transactions,
   lowestPoint,
+  nearestDeficitPoint = null,
   businessProfit = 0,
   todayKey,
   initialType = 'inflow',
@@ -252,6 +241,12 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
   const [descriptionInput, setDescriptionInput] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!editingId) {
+      setEntryType(initialType);
+    }
+  }, [initialType, editingId]);
 
   const goalAmount = useMemo(() => getAutomatedDeficitGoal(lowestPoint), [lowestPoint]);
   const summary = useMemo(
@@ -279,15 +274,19 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = amountInput.replace(/,/g, '').trim();
-    const parsedAmount = Number(cleaned);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    const parsedAmount = parseNumericInput(amountInput);
+    if (parsedAmount === null || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setFormError('Enter an amount greater than 0.');
+      return;
+    }
+    const targetDate = dateInput || todayKey;
+    if (!isValidDateKey(targetDate)) {
+      setFormError('Select a valid date.');
       return;
     }
 
     const payload = {
-      date: dateInput || todayKey,
+      date: targetDate,
       type: entryType,
       amount: parsedAmount,
       description: descriptionInput.trim(),
@@ -310,6 +309,7 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
       <DeficitBankGreenCard
         transactions={transactions}
         lowestPoint={lowestPoint}
+        nearestDeficitPoint={nearestDeficitPoint}
         businessProfit={businessProfit}
         interactive={false}
       />
@@ -469,11 +469,8 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
         </div>
 
         {summary.rowsNewestFirst.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-200/90 bg-white/50 py-8 px-4 text-center">
-            <p className="text-sm font-medium text-[#525866]">No money saved yet</p>
-            <p className="text-xs text-[#808796] mt-1">
-              Add money above to start building toward your highest deficit goal.
-            </p>
+          <div className="rounded-2xl border border-dashed border-slate-200/90 bg-white/50 py-6 px-4 text-center">
+            <p className="text-xs font-medium text-[#808796]">No entries yet</p>
           </div>
         ) : (
           <ul className="rounded-2xl lg-card divide-y divide-slate-100/90 overflow-hidden">
@@ -483,40 +480,40 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
               return (
                 <li
                   key={row.id}
-                  className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
                     isEditing ? 'bg-emerald-50/70' : ''
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                         isDeposit
                           ? 'bg-emerald-50 text-[#0F8A5F] border border-emerald-200/70'
                           : 'bg-red-50 text-[#dc2626] border border-red-200/70'
                       }`}
                     >
                       {isDeposit ? (
-                        <ArrowDownLeft className="w-4 h-4" />
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
                       ) : (
-                        <ArrowUpRight className="w-4 h-4" />
+                        <ArrowUpRight className="w-3.5 h-3.5" />
                       )}
                     </span>
 
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-800 truncate">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
                         {row.description}
                       </p>
-                      <div className="flex items-center gap-2 mt-0.5 text-[11px] font-mono tabular-nums text-[#808796]">
+                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono tabular-nums text-[#808796]">
                         <span>{formatShortDueDate(row.date, true)}</span>
                         <span aria-hidden="true">·</span>
-                        <span>Bal {formatPeso(row.runningBalance)}</span>
+                        <span>{formatPeso(row.runningBalance)}</span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span
-                      className={`text-sm font-mono tabular-nums font-bold mr-1 ${
+                      className={`text-xs sm:text-sm font-mono tabular-nums font-bold mr-1 ${
                         isDeposit ? 'text-[#0F8A5F]' : 'text-[#dc2626]'
                       }`}
                     >
@@ -528,7 +525,7 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
                       type="button"
                       aria-label={`Edit ${row.description}`}
                       onClick={() => handleStartEdit(row)}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -540,7 +537,7 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
                         if (editingId === row.id) resetForm('inflow');
                         onDeleteTransaction(row.id);
                       }}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#dc2626] hover:bg-red-50 transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#dc2626] hover:bg-red-50 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -550,10 +547,6 @@ export const DeficitBankCashflowView: React.FC<DeficitBankCashflowViewProps> = (
             })}
           </ul>
         )}
-
-        <p className="text-[11px] text-[#808796] text-center pt-1">
-          Deficit Bank is isolated here and does not affect your main Cashflow.
-        </p>
       </div>
     </div>
   );

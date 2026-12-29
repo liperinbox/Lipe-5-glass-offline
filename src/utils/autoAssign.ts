@@ -337,6 +337,7 @@ export function autoAssignLedgerTransactions(
 
   const nextTransactions = state.transactions.map((tx) => {
     if (onlyTxIds && !onlyTxIds.has(tx.id)) return tx;
+    if (tx.deficitBankTxId) return tx;
     if (isExistingValidAssignment(tx)) return tx;
 
     const desc = tx.description.trim();

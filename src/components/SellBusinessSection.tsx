@@ -22,6 +22,7 @@ import {
 import {
   FinanceBankTransaction,
   SellBusinessBatch,
+  SellBusinessCatalogItem,
   SellBusinessItem,
   SellBusinessRecord,
   SellBusinessSale,
@@ -47,8 +48,15 @@ import { formatShortDueDate } from '../utils/paymentPriority';
 import { recordRecentUse, useSortedByRecentUse } from '../utils/recentUsage';
 import {
   computeSellBatchMetrics,
+  computeSellBusinessCombinedProfit,
   computeSellBusinessMetrics,
   computeSellItemMetrics,
+  filterSellCatalogSuggestions,
+  formatSellItemSpec,
+  mergeSellBusinessCatalog,
+  normalizeSellCatalogKey,
+  sanitizeVolumeMl,
+  upsertItemsIntoSellCatalog,
 } from '../utils/sellBusinessSync';
 import {
   SELL_ITEM_LOGO_OPTIONS,
@@ -76,6 +84,8 @@ interface SellBusinessSectionProps {
 interface DraftBuyItem {
   id: string;
   name: string;
+  brand: string;
+  volumeMlStr: string;
   quantityStr: string;
   retailPriceStr: string;
   sellingPriceStr: string;
@@ -86,14 +96,16 @@ function roundPeso(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
-function createEmptyDraftItem(): DraftBuyItem {
+function createEmptyDraftItem(prefill?: Partial<DraftBuyItem>): DraftBuyItem {
   return {
     id: createTransactionId(),
-    name: '',
-    quantityStr: '1',
-    retailPriceStr: '',
-    sellingPriceStr: '',
-    logoId: 'perfume',
+    name: prefill?.name ?? '',
+    brand: prefill?.brand ?? '',
+    volumeMlStr: prefill?.volumeMlStr ?? '',
+    quantityStr: prefill?.quantityStr ?? '1',
+    retailPriceStr: prefill?.retailPriceStr ?? '',
+    sellingPriceStr: prefill?.sellingPriceStr ?? '',
+    logoId: prefill?.logoId ?? 'perfume',
   };
 }
 
@@ -131,6 +143,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [draftItems, setDraftItems] = useState<DraftBuyItem[]>([createEmptyDraftItem()]);
   const [openLogoPickerItemId, setOpenLogoPickerItemId] = useState<string | null>(null);
+  const [activeSuggestionItemId, setActiveSuggestionItemId] = useState<string | null>(null);
   const [buyFormError, setBuyFormError] = useState<string | null>(null);
 
   // Inventory & Sales modal state
@@ -167,6 +180,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
   );
 
   const summary = useMemo(() => computeSellBusinessMetrics(business), [business]);
+  const combinedProfit = useMemo(
+    () => computeSellBusinessCombinedProfit(business),
+    [business]
+  );
 
   const sales = business.sales ?? [];
 
@@ -252,6 +269,66 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     }
     return rows;
   }, [sortedBatchesDesc, cardMap, soldQtyByItemKey]);
+
+  const mergedCatalog = useMemo(
+    () => mergeSellBusinessCatalog(business.catalog, business.batches),
+    [business.catalog, business.batches]
+  );
+
+  const batchItemSpecMap = useMemo(() => {
+    const map = new Map<string, { brand?: string; volumeMl?: number }>();
+    for (const batch of business.batches) {
+      for (const item of batch.items) {
+        if (item.brand || item.volumeMl !== undefined) {
+          map.set(`${batch.id}::${item.id}`, {
+            brand: item.brand,
+            volumeMl: item.volumeMl,
+          });
+        }
+      }
+    }
+    return map;
+  }, [business.batches]);
+
+  const catalogByKey = useMemo(() => {
+    const map = new Map<string, SellBusinessCatalogItem>();
+    for (const c of mergedCatalog) {
+      map.set(normalizeSellCatalogKey(c.name, c.brand, c.volumeMl), c);
+    }
+    return map;
+  }, [mergedCatalog]);
+
+  const totalAvailableByCatalogKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of allItemsFlattened) {
+      const key = normalizeSellCatalogKey(row.item.name, row.item.brand, row.item.volumeMl);
+      map.set(key, (map.get(key) ?? 0) + row.availableQty);
+    }
+    return map;
+  }, [allItemsFlattened]);
+
+  const latestZeroStockRowKeyByCatalogKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of allItemsFlattened) {
+      const catKey = normalizeSellCatalogKey(row.item.name, row.item.brand, row.item.volumeMl);
+      if ((totalAvailableByCatalogKey.get(catKey) ?? 0) === 0 && !map.has(catKey)) {
+        map.set(catKey, row.inventoryKey);
+      }
+    }
+    return map;
+  }, [allItemsFlattened, totalAvailableByCatalogKey]);
+
+  const zeroStockCatalogItems = useMemo(() => {
+    const presentKeys = new Set(
+      allItemsFlattened.map((row) =>
+        normalizeSellCatalogKey(row.item.name, row.item.brand, row.item.volumeMl)
+      )
+    );
+    return mergedCatalog.filter(
+      (catItem) =>
+        !presentKeys.has(normalizeSellCatalogKey(catItem.name, catItem.brand, catItem.volumeMl))
+    );
+  }, [allItemsFlattened, mergedCatalog]);
 
   const availableInventoryItems = useMemo(
     () => allItemsFlattened.filter((row) => row.availableQty > 0),
@@ -347,6 +424,12 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
       batchId: selectedSaleInventoryRow.batch.id,
       itemId: selectedSaleInventoryRow.item.id,
       itemName: selectedSaleInventoryRow.item.name,
+      ...(selectedSaleInventoryRow.item.brand
+        ? { itemBrand: selectedSaleInventoryRow.item.brand }
+        : {}),
+      ...(selectedSaleInventoryRow.item.volumeMl !== undefined
+        ? { itemVolumeMl: selectedSaleInventoryRow.item.volumeMl }
+        : {}),
       itemLogoId: selectedSaleInventoryRow.item.logoId,
       quantity: qty,
       unitRetailPrice: selectedSaleInventoryRow.item.retailPrice,
@@ -477,7 +560,14 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     editingBatchId,
   ]);
 
-  const openNewBuyItemsModal = () => {
+  const openNewBuyItemsModal = (prefillItem?: {
+    name: string;
+    brand?: string;
+    volumeMl?: number;
+    logoId: SellItemLogoId;
+    retailPrice: number;
+    sellingPrice: number;
+  }) => {
     setEditingBatchId(null);
     setPurchaseDate(todayKey);
     setShippingFeeStr('');
@@ -507,8 +597,20 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
       })
     );
     setSelectedCardId(bestForToday[0]?.card.id ?? '');
-    setDraftItems([createEmptyDraftItem()]);
+    setDraftItems([
+      prefillItem
+        ? createEmptyDraftItem({
+            name: prefillItem.name,
+            brand: prefillItem.brand ?? '',
+            volumeMlStr: prefillItem.volumeMl !== undefined ? String(prefillItem.volumeMl) : '',
+            logoId: prefillItem.logoId,
+            retailPriceStr: prefillItem.retailPrice > 0 ? String(prefillItem.retailPrice) : '',
+            sellingPriceStr: prefillItem.sellingPrice > 0 ? String(prefillItem.sellingPrice) : '',
+          })
+        : createEmptyDraftItem(),
+    ]);
     setOpenLogoPickerItemId(null);
+    setActiveSuggestionItemId(null);
     setBuyFormError(null);
     setBuyModalOpen(true);
   };
@@ -523,6 +625,8 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
         ? batch.items.map((item) => ({
             id: item.id,
             name: item.name,
+            brand: item.brand ?? '',
+            volumeMlStr: item.volumeMl !== undefined ? String(item.volumeMl) : '',
             quantityStr: String(item.quantity),
             retailPriceStr: String(item.retailPrice),
             sellingPriceStr: String(item.sellingPrice),
@@ -531,6 +635,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
         : [createEmptyDraftItem()]
     );
     setOpenLogoPickerItemId(null);
+    setActiveSuggestionItemId(null);
     setBuyFormError(null);
     setRecordsModalOpen(false);
     setBuyModalOpen(true);
@@ -543,6 +648,18 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     setBuyFormError(null);
   };
 
+  const handleApplyCatalogSuggestion = (itemId: string, suggestion: SellBusinessCatalogItem) => {
+    handleUpdateDraftItem(itemId, {
+      name: suggestion.name,
+      brand: suggestion.brand ?? '',
+      volumeMlStr: suggestion.volumeMl !== undefined ? String(suggestion.volumeMl) : '',
+      logoId: suggestion.logoId,
+      retailPriceStr: suggestion.retailPrice > 0 ? String(suggestion.retailPrice) : '',
+      sellingPriceStr: suggestion.sellingPrice > 0 ? String(suggestion.sellingPrice) : '',
+    });
+    setActiveSuggestionItemId(null);
+  };
+
   const handleAddDraftItem = () => {
     const newItem = createEmptyDraftItem();
     setDraftItems((prev) => [...prev, newItem]);
@@ -552,6 +669,9 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
     setDraftItems((prev) => (prev.length > 1 ? prev.filter((i) => i.id !== itemId) : prev));
     if (openLogoPickerItemId === itemId) {
       setOpenLogoPickerItemId(null);
+    }
+    if (activeSuggestionItemId === itemId) {
+      setActiveSuggestionItemId(null);
     }
   };
 
@@ -583,6 +703,17 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
         setBuyFormError(`Enter an item name for Item #${idx + 1}.`);
         return;
       }
+      const brand = draft.brand.trim().slice(0, 80);
+      let volumeMl: number | undefined;
+      if (draft.volumeMlStr.trim()) {
+        const parsedMl = parseNumericInput(draft.volumeMlStr);
+        const cleanMl = sanitizeVolumeMl(parsedMl);
+        if (cleanMl === undefined) {
+          setBuyFormError(`Enter a valid ml volume greater than 0 for "${name}".`);
+          return;
+        }
+        volumeMl = cleanMl;
+      }
       const qty = Math.floor(Number(draft.quantityStr));
       if (!Number.isFinite(qty) || qty < 1) {
         setBuyFormError(`Enter a quantity of at least 1 for "${name}".`);
@@ -606,6 +737,8 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
       validatedItems.push({
         id: draft.id || createTransactionId(),
         name: name.slice(0, 120),
+        ...(brand ? { brand } : {}),
+        ...(volumeMl !== undefined ? { volumeMl } : {}),
         quantity: Math.min(100000, qty),
         retailPrice: roundPeso(retail),
         sellingPrice: roundPeso(selling),
@@ -642,24 +775,41 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
       ? business.batches.map((b) => (b.id === editingBatch.id ? nextBatch : b))
       : [...business.batches, nextBatch];
 
+    const nextCatalog = upsertItemsIntoSellCatalog(
+      business.catalog,
+      business.batches,
+      validatedItems,
+      now
+    );
+
     onSaveBusiness({
       ...business,
       batches: nextBatches,
+      catalog: nextCatalog,
       updatedAt: now,
     });
 
     setBuyModalOpen(false);
     setEditingBatchId(null);
+    setActiveSuggestionItemId(null);
     setBuyFormError(null);
   };
 
   const handleConfirmDeleteBatch = () => {
     if (!pendingDeleteBatch) return;
+    const now = Date.now();
     const remaining = business.batches.filter((b) => b.id !== pendingDeleteBatch.id);
+    const preservedCatalog = upsertItemsIntoSellCatalog(
+      business.catalog,
+      business.batches,
+      pendingDeleteBatch.items,
+      now
+    );
     onSaveBusiness({
       ...business,
       batches: remaining,
-      updatedAt: Date.now(),
+      catalog: preservedCatalog,
+      updatedAt: now,
     });
     if (selectedRecordBatchId === pendingDeleteBatch.id) {
       setSelectedRecordBatchId(null);
@@ -724,10 +874,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
           </p>
           <p
             className={`font-mono tabular-nums text-sm font-bold ${
-              summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+              combinedProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
             }`}
           >
-            {formatSignedPeso(summary.totalFutureProfit)}
+            {formatSignedPeso(combinedProfit)}
           </p>
         </div>
       </div>
@@ -845,10 +995,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
             </p>
             <p
               className={`mt-0.5 font-mono tabular-nums text-sm sm:text-base font-bold ${
-                summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                combinedProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
               }`}
             >
-              {formatSignedPeso(summary.totalFutureProfit)}
+              {formatSignedPeso(combinedProfit)}
             </p>
           </div>
 
@@ -1038,6 +1188,11 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                       const qty = Math.max(1, Math.round(Number(sale.quantity) || 1));
                       const saleCapital = roundPeso((Number(sale.unitRetailPrice) || 0) * qty);
                       const realizedProfit = roundPeso(sale.amount - saleCapital);
+                      const fallbackSpec = batchItemSpecMap.get(`${sale.batchId}::${sale.itemId}`);
+                      const specText = formatSellItemSpec(
+                        sale.itemBrand ?? fallbackSpec?.brand,
+                        sale.itemVolumeMl ?? fallbackSpec?.volumeMl
+                      );
 
                       return (
                         <div
@@ -1064,6 +1219,11 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                   {sale.itemName}
                                   {qty > 1 ? ` ×${qty}` : ''}
                                 </span>
+                                {specText && (
+                                  <span className="text-[11px] text-slate-400 truncate">
+                                    ({specText})
+                                  </span>
+                                )}
                               </div>
 
                               <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap font-mono tabular-nums">
@@ -1148,7 +1308,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={openNewBuyItemsModal}
+                    onClick={() => openNewBuyItemsModal()}
                     className="inline-flex items-center justify-center gap-1 px-3.5 py-1.5 min-h-[34px] rounded-full lg-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
@@ -1166,9 +1326,9 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                 </div>
               </div>
 
-              {/* Inventory Modal Body: All Saved Items List */}
+              {/* Inventory Modal Body: All Saved Items List (including 0-stock & remembered catalog items) */}
               <div className="flex-1 overflow-y-auto px-4 py-3.5">
-                {allItemsFlattened.length === 0 ? (
+                {allItemsFlattened.length === 0 && zeroStockCatalogItems.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-8 text-center">
                     <p className="text-xs font-semibold text-slate-600">No items yet</p>
                   </div>
@@ -1184,121 +1344,272 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                     </div>
 
                     <div className="divide-y divide-slate-200/70">
-                      {allItemsFlattened.map(({ item, batch, cardName, soldQty, availableQty, metrics }) => (
-                        <div
-                          key={`${batch.id}_${item.id}`}
-                          className={`px-3.5 py-2.5 hover:bg-slate-50/70 transition-colors ${
-                            availableQty === 0 ? 'opacity-60' : ''
-                          }`}
-                        >
-                          {/* Desktop Row */}
-                          <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_64px_96px_96px_108px] gap-2.5 items-center">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
-                                    {item.name}
+                      {allItemsFlattened.map(({ inventoryKey, item, batch, cardName, soldQty, availableQty, metrics }) => {
+                        const specText = formatSellItemSpec(item.brand, item.volumeMl);
+                        const catKey = normalizeSellCatalogKey(item.name, item.brand, item.volumeMl);
+                        const showRestock =
+                          availableQty === 0 &&
+                          latestZeroStockRowKeyByCatalogKey.get(catKey) === inventoryKey;
+                        const restockSource = catalogByKey.get(catKey) ?? item;
+                        return (
+                          <div
+                            key={`${batch.id}_${item.id}`}
+                            className={`px-3.5 py-2.5 hover:bg-slate-50/70 transition-colors ${
+                              availableQty === 0 ? 'bg-slate-50/40' : ''
+                            }`}
+                          >
+                            {/* Desktop Row */}
+                            <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_64px_96px_96px_108px] gap-2.5 items-center">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <p
+                                      className={`text-xs sm:text-sm font-semibold truncate ${
+                                        availableQty === 0 ? 'text-slate-500' : 'text-slate-900'
+                                      }`}
+                                    >
+                                      {item.name}
+                                    </p>
+                                    {availableQty === 0 && (
+                                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                        0 stock
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-slate-400">
+                                    {specText && (
+                                      <>
+                                        <span className="font-medium text-slate-500 truncate">
+                                          {specText}
+                                        </span>
+                                        <span className="shrink-0">·</span>
+                                      </>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedRecordBatchId(batch.id);
+                                        setRecordsModalOpen(true);
+                                      }}
+                                      className="hover:text-[#0284C7] transition-colors cursor-pointer truncate text-left"
+                                    >
+                                      #{batch.batchNumber} · {formatShortDueDate(batch.purchaseDate)} · {cardName}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-700">
+                                {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-800">
+                                {formatPeso(item.retailPrice)}
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-[#0284C7]">
+                                {formatPeso(item.sellingPrice)}
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums flex items-center justify-end gap-1.5">
+                                {showRestock ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNewBuyItemsModal(restockSource)}
+                                    className="px-2 py-1 rounded-lg bg-[#E0F4FF] hover:bg-[#CBEBFF] text-[#0284C7] font-sans text-[11px] font-semibold cursor-pointer transition-colors"
+                                  >
+                                    Restock
+                                  </button>
+                                ) : (
+                                  <p
+                                    className={`text-xs sm:text-sm font-bold ${
+                                      metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                    }`}
+                                  >
+                                    {formatSignedPeso(metrics.profitTotal)}
                                   </p>
-                                  {availableQty === 0 && (
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Mobile Compact Row */}
+                            <div className="md:hidden space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <p
+                                        className={`text-xs font-semibold truncate ${
+                                          availableQty === 0 ? 'text-slate-500' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {item.name}
+                                      </p>
+                                      {availableQty === 0 && (
+                                        <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                                          0 stock
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1 text-[10.5px] text-slate-400 truncate">
+                                      {specText && (
+                                        <>
+                                          <span className="font-medium text-slate-500 truncate">
+                                            {specText}
+                                          </span>
+                                          <span>·</span>
+                                        </>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedRecordBatchId(batch.id);
+                                          setRecordsModalOpen(true);
+                                        }}
+                                        className="hover:text-[#0284C7] cursor-pointer text-left truncate"
+                                      >
+                                        #{batch.batchNumber} · {cardName}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {showRestock ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNewBuyItemsModal(restockSource)}
+                                    className="px-2 py-1 rounded-lg bg-[#E0F4FF] hover:bg-[#CBEBFF] text-[#0284C7] text-[11px] font-semibold shrink-0 cursor-pointer transition-colors"
+                                  >
+                                    Restock
+                                  </button>
+                                ) : (
+                                  <p
+                                    className={`font-mono tabular-nums text-xs font-bold shrink-0 ${
+                                      metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                                    }`}
+                                  >
+                                    {formatSignedPeso(metrics.profitTotal)}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
+                                <span className="text-slate-600">
+                                  {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
+                                </span>
+                                <span className="text-slate-600">
+                                  {formatPeso(item.retailPrice)} →{' '}
+                                  <strong className="text-[#0284C7]">{formatPeso(item.sellingPrice)}</strong>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* Remembered Catalog Items with 0 Stock (e.g., after batch deletion) */}
+                      {zeroStockCatalogItems.map((catItem) => {
+                        const specText = formatSellItemSpec(catItem.brand, catItem.volumeMl);
+                        return (
+                          <div
+                            key={`catalog_${catItem.id}`}
+                            className="px-3.5 py-2.5 bg-slate-50/40 hover:bg-slate-50/80 transition-colors"
+                          >
+                            {/* Desktop Row */}
+                            <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_64px_96px_96px_108px] gap-2.5 items-center">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <SellItemLogoBadge logoId={catItem.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-xs sm:text-sm font-semibold text-slate-500 truncate">
+                                      {catItem.name}
+                                    </p>
                                     <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
-                                      Sold
+                                      0 stock
                                     </span>
+                                  </div>
+                                  {specText && (
+                                    <p className="text-[11px] font-medium text-slate-400 truncate">
+                                      {specText}
+                                    </p>
                                   )}
                                 </div>
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-400">
+                                0
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-500">
+                                {formatPeso(catItem.retailPrice)}
+                              </div>
+
+                              <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-500">
+                                {formatPeso(catItem.sellingPrice)}
+                              </div>
+
+                              <div className="text-right">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setSelectedRecordBatchId(batch.id);
-                                    setRecordsModalOpen(true);
-                                  }}
-                                  className="text-[11px] text-slate-400 hover:text-[#0284C7] transition-colors cursor-pointer truncate block text-left"
+                                  onClick={() => openNewBuyItemsModal(catItem)}
+                                  className="px-2 py-1 rounded-lg bg-[#E0F4FF] hover:bg-[#CBEBFF] text-[#0284C7] text-[11px] font-semibold cursor-pointer transition-colors"
                                 >
-                                  #{batch.batchNumber} · {formatShortDueDate(batch.purchaseDate)} · {cardName}
+                                  Restock
                                 </button>
                               </div>
                             </div>
 
-                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-700">
-                              {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
-                            </div>
-
-                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-slate-800">
-                              {formatPeso(item.retailPrice)}
-                            </div>
-
-                            <div className="text-right font-mono tabular-nums text-xs font-semibold text-[#0284C7]">
-                              {formatPeso(item.sellingPrice)}
-                            </div>
-
-                            <div className="text-right font-mono tabular-nums">
-                              <p
-                                className={`text-xs sm:text-sm font-bold ${
-                                  metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                                }`}
-                              >
-                                {formatSignedPeso(metrics.profitTotal)}
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Mobile Compact Row */}
-                          <div className="md:hidden space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <SellItemLogoBadge logoId={item.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <p className="text-xs font-semibold text-slate-900 truncate">
-                                      {item.name}
-                                    </p>
-                                    {availableQty === 0 && (
+                            {/* Mobile Row */}
+                            <div className="md:hidden space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <SellItemLogoBadge logoId={catItem.logoId} sizeClass="w-8 h-8" iconClass="w-4 h-4" />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <p className="text-xs font-semibold text-slate-500 truncate">
+                                        {catItem.name}
+                                      </p>
                                       <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
-                                        Sold
+                                        0 stock
                                       </span>
+                                    </div>
+                                    {specText && (
+                                      <p className="text-[10.5px] font-medium text-slate-400 truncate">
+                                        {specText}
+                                      </p>
                                     )}
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedRecordBatchId(batch.id);
-                                      setRecordsModalOpen(true);
-                                    }}
-                                    className="text-[10.5px] text-slate-400 hover:text-[#0284C7] cursor-pointer text-left"
-                                  >
-                                    #{batch.batchNumber} · {cardName}
-                                  </button>
                                 </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openNewBuyItemsModal(catItem)}
+                                  className="px-2 py-1 rounded-lg bg-[#E0F4FF] hover:bg-[#CBEBFF] text-[#0284C7] text-[11px] font-semibold shrink-0 cursor-pointer transition-colors"
+                                >
+                                  Restock
+                                </button>
                               </div>
 
-                              <p
-                                className={`font-mono tabular-nums text-xs font-bold shrink-0 ${
-                                  metrics.profitTotal >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
-                                }`}
-                              >
-                                {formatSignedPeso(metrics.profitTotal)}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
-                              <span className="text-slate-600">
-                                {soldQty > 0 ? `${availableQty}/${item.quantity}` : `×${item.quantity}`}
-                              </span>
-                              <span className="text-slate-600">
-                                {formatPeso(item.retailPrice)} →{' '}
-                                <strong className="text-[#0284C7]">{formatPeso(item.sellingPrice)}</strong>
-                              </span>
+                              <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
+                                <span className="text-slate-400">0 stock</span>
+                                <span className="text-slate-500">
+                                  {formatPeso(catItem.retailPrice)} →{' '}
+                                  <strong className="text-slate-600">{formatPeso(catItem.sellingPrice)}</strong>
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* Compact Footer */}
                     <div className="px-3.5 py-2.5 bg-[#FFFDF2] border-t border-[#F2DC86]/80 flex items-center justify-between gap-2 text-xs">
                       <span className="text-slate-500 tabular-nums">
-                        {summary.totalUnits} pcs · {summary.batchCount}{' '}
-                        {summary.batchCount === 1 ? 'batch' : 'batches'}
+                        {totalAvailableUnits} avail · {mergedCatalog.length}{' '}
+                        {mergedCatalog.length === 1 ? 'item' : 'items'} on record
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500">
@@ -1306,10 +1617,10 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                         </span>
                         <span
                           className={`font-mono tabular-nums text-sm font-bold ${
-                            summary.totalFutureProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
+                            combinedProfit >= 0 ? 'text-[#16A34A]' : 'text-[#ff0000]'
                           }`}
                         >
-                          {formatSignedPeso(summary.totalFutureProfit)}
+                          {formatSignedPeso(combinedProfit)}
                         </span>
                       </div>
                     </div>
@@ -1582,7 +1893,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                               </div>
                             </div>
 
-                            {/* Logo Button + Item Name */}
+                            {/* Logo Button + Item Name with Initial-Letter Suggestions */}
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
@@ -1604,17 +1915,91 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                 />
                               </button>
 
-                              <input
-                                type="text"
-                                placeholder="Item name"
-                                value={item.name}
-                                onChange={(e) =>
-                                  handleUpdateDraftItem(item.id, { name: e.target.value })
-                                }
-                                maxLength={120}
-                                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
-                                required
-                              />
+                              <div className="relative flex-1 min-w-0">
+                                <input
+                                  type="text"
+                                  placeholder="Item name"
+                                  value={item.name}
+                                  autoComplete="off"
+                                  onFocus={() => setActiveSuggestionItemId(item.id)}
+                                  onBlur={() =>
+                                    setActiveSuggestionItemId((curr) =>
+                                      curr === item.id ? null : curr
+                                    )
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setActiveSuggestionItemId(null);
+                                    }
+                                  }}
+                                  onChange={(e) => {
+                                    handleUpdateDraftItem(item.id, { name: e.target.value });
+                                    setActiveSuggestionItemId(item.id);
+                                  }}
+                                  maxLength={120}
+                                  className="w-full px-3 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                  required
+                                />
+
+                                {activeSuggestionItemId === item.id &&
+                                  item.name.trim().length > 0 &&
+                                  (() => {
+                                    const suggestions = filterSellCatalogSuggestions(
+                                      mergedCatalog,
+                                      item.name
+                                    );
+                                    if (suggestions.length === 0) return null;
+                                    return (
+                                      <div
+                                        role="listbox"
+                                        aria-label="Previous items"
+                                        className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl bg-white border border-slate-200 shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100"
+                                      >
+                                        {suggestions.map((sug) => {
+                                          const sugSpec = formatSellItemSpec(
+                                            sug.brand,
+                                            sug.volumeMl
+                                          );
+                                          return (
+                                            <button
+                                              key={sug.id}
+                                              type="button"
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              onClick={() =>
+                                                handleApplyCatalogSuggestion(item.id, sug)
+                                              }
+                                              className="w-full px-2.5 py-2 text-left hover:bg-[#F0F9FF] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                            >
+                                              <div className="flex items-center gap-2 min-w-0">
+                                                <SellItemLogoBadge
+                                                  logoId={sug.logoId}
+                                                  sizeClass="w-7 h-7"
+                                                  iconClass="w-3.5 h-3.5"
+                                                />
+                                                <div className="min-w-0">
+                                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                                    {sug.name}
+                                                  </p>
+                                                  {sugSpec && (
+                                                    <p className="text-[10.5px] text-slate-500 truncate">
+                                                      {sugSpec}
+                                                    </p>
+                                                  )}
+                                                </div>
+                                              </div>
+                                              <span className="text-[10.5px] font-mono tabular-nums text-slate-500 shrink-0">
+                                                {formatPeso(sug.retailPrice)} →{' '}
+                                                <strong className="text-[#0284C7]">
+                                                  {formatPeso(sug.sellingPrice)}
+                                                </strong>
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()}
+                              </div>
                             </div>
 
                             {/* Expandable Item Logo Picker */}
@@ -1659,6 +2044,48 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                 </motion.div>
                               )}
                             </AnimatePresence>
+
+                            {/* Brand + Volume (ml) */}
+                            <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Brand
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="Brand (optional)"
+                                  value={item.brand}
+                                  onChange={(e) =>
+                                    handleUpdateDraftItem(item.id, { brand: e.target.value })
+                                  }
+                                  maxLength={80}
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-medium text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Volume (ml)
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    placeholder="e.g. 100"
+                                    value={item.volumeMlStr}
+                                    onChange={(e) =>
+                                      handleUpdateDraftItem(item.id, {
+                                        volumeMlStr: e.target.value,
+                                      })
+                                    }
+                                    className="w-full pl-2.5 pr-8 py-1.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm font-mono tabular-nums font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#31b5ff]"
+                                  />
+                                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">
+                                    ml
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
 
                             {/* Qty, Retail Price, Selling Price */}
                             <div className="grid grid-cols-3 gap-2">
@@ -1910,6 +2337,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-200/70">
                           {selectedRecordBatch.items.map((item) => {
                             const im = computeSellItemMetrics(item);
+                            const specText = formatSellItemSpec(item.brand, item.volumeMl);
                             return (
                               <div
                                 key={item.id}
@@ -1921,6 +2349,11 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                     <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
                                       {item.name}
                                     </p>
+                                    {specText && (
+                                      <p className="text-[11px] font-medium text-slate-500 truncate">
+                                        {specText}
+                                      </p>
+                                    )}
                                     <p className="text-[11px] text-slate-500 font-mono tabular-nums">
                                       ×{item.quantity} · {formatPeso(item.retailPrice)} →{' '}
                                       {formatPeso(item.sellingPrice)}
@@ -2180,6 +2613,7 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                       <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
                         {availableInventoryItems.map((row) => {
                           const isSelected = saleInventoryKey === row.inventoryKey;
+                          const specText = formatSellItemSpec(row.item.brand, row.item.volumeMl);
                           return (
                             <button
                               key={row.inventoryKey}
@@ -2197,8 +2631,11 @@ export const SellBusinessSection: React.FC<SellBusinessSectionProps> = ({
                                   <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                                     {row.item.name}
                                   </p>
-                                  <p className="text-[10.5px] text-slate-500 font-mono tabular-nums">
-                                    #{row.batch.batchNumber} · {row.availableQty} left
+                                  <p className="text-[10.5px] text-slate-500 truncate">
+                                    {specText ? `${specText} · ` : ''}
+                                    <span className="font-mono tabular-nums">
+                                      #{row.batch.batchNumber} · {row.availableQty} left
+                                    </span>
                                   </p>
                                 </div>
                               </div>

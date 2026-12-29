@@ -221,6 +221,7 @@ service cloud.firestore {
           'sellBusinessId',
           'sellBatchId',
           'calendarEventId',
+          'deficitBankTxId',
           'serverCreatedAt',
           'updatedAt'
         ])
@@ -283,6 +284,7 @@ service cloud.firestore {
         && (!('sellBusinessId' in data) || isValidId(data.sellBusinessId))
         && (!('sellBatchId' in data) || isValidId(data.sellBatchId))
         && (!('calendarEventId' in data) || isValidId(data.calendarEventId))
+        && (!('deficitBankTxId' in data) || isValidId(data.deficitBankTxId))
         && data.serverCreatedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -807,6 +809,7 @@ service cloud.firestore {
           'name',
           'batches',
           'sales',
+          'catalog',
           'createdAt',
           'serverCreatedAt',
           'updatedAt'
@@ -826,6 +829,11 @@ service cloud.firestore {
           data.sales is list
           && data.sales.size() <= 500
           && (data.sales.size() == 0 || data.sales[0] is map)
+        ))
+        && (!('catalog' in data) || (
+          data.catalog is list
+          && data.catalog.size() <= 500
+          && (data.catalog.size() == 0 || data.catalog[0] is map)
         ))
         && data.createdAt is number
         && data.createdAt >= 0
@@ -853,6 +861,7 @@ service cloud.firestore {
           'reflectInCashflow',
           'txType',
           'amount',
+          'savedAmount',
           'sourceKind',
           'sourceId',
           'createdAt',
@@ -879,6 +888,7 @@ service cloud.firestore {
         && (!('reflectInCashflow' in data) || data.reflectInCashflow is bool)
         && (!('txType' in data) || data.txType in ['inflow', 'outflow'])
         && (!('amount' in data) || (data.amount is number && data.amount >= 0))
+        && (!('savedAmount' in data) || (data.savedAmount is number && data.savedAmount >= 0))
         && (!('sourceKind' in data) || data.sourceKind in ['app', 'category', 'friend'])
         && (!('sourceId' in data) || isValidId(data.sourceId))
         && data.createdAt is number
@@ -924,6 +934,88 @@ service cloud.firestore {
         && data.description is string
         && data.description.size() >= 1
         && data.description.size() <= 200
+        && data.createdAt is number
+        && data.createdAt >= 0
+        && data.serverCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeMachinePlan(data) {
+      return data.keys().hasAll([
+          'userId',
+          'id',
+          'actionType',
+          'actionLabel',
+          'title',
+          'description',
+          'date',
+          'timeMachineDate',
+          'amount',
+          'activated',
+          'patchJson',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'id',
+          'actionType',
+          'actionLabel',
+          'title',
+          'description',
+          'date',
+          'timeMachineDate',
+          'amount',
+          'txType',
+          'activated',
+          'activatedAt',
+          'patchJson',
+          'createdAt',
+          'serverCreatedAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.id is string
+        && isValidId(data.id)
+        && data.actionType is string
+        && data.actionType in [
+          'add_tx',
+          'edit_tx',
+          'delete_tx',
+          'add_loan',
+          'card_charge',
+          'card_payment',
+          'deficit_bank',
+          'calendar_event',
+          'business_loan',
+          'sell_business',
+          'update_balance',
+          'other'
+        ]
+        && data.actionLabel is string
+        && data.actionLabel.size() >= 1
+        && data.actionLabel.size() <= 120
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.timeMachineDate is string
+        && data.timeMachineDate.size() == 10
+        && data.timeMachineDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.amount is number
+        && data.amount >= 0
+        && (!('txType' in data) || (data.txType is string && data.txType in ['inflow', 'outflow']))
+        && data.activated is bool
+        && (!('activatedAt' in data) || (data.activatedAt is number && data.activatedAt >= 0))
+        && data.patchJson is string
+        && data.patchJson.size() <= 100000
         && data.createdAt is number
         && data.createdAt >= 0
         && data.serverCreatedAt is timestamp
@@ -1070,6 +1162,7 @@ service cloud.firestore {
             'sellBusinessId',
             'sellBatchId',
             'calendarEventId',
+            'deficitBankTxId',
             'updatedAt'
           ])
           && userExists(userId);
@@ -1557,6 +1650,7 @@ service cloud.firestore {
             'name',
             'batches',
             'sales',
+            'catalog',
             'updatedAt'
           ])
           && userExists(userId);
@@ -1602,6 +1696,7 @@ service cloud.firestore {
             'reflectInCashflow',
             'txType',
             'amount',
+            'savedAmount',
             'sourceKind',
             'sourceId',
             'updatedAt'
@@ -1656,6 +1751,47 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidId(userId)
           && isValidId(deficitTxId)
+          && userExists(userId);
+      }
+
+      // 18. Subcollection: Time Machine Plans (Owner-Only Verified Email)
+      match /timeMachinePlans/{planId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(planId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidTimeMachinePlan(incoming())
+          && incoming().id == planId
+          && incoming().serverCreatedAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidTimeMachinePlan(incoming())
+          && incoming().userId == existing().userId
+          && incoming().id == existing().id
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'activated',
+            'activatedAt',
+            'updatedAt'
+          ])
+          && userExists(userId);
+
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(planId)
           && userExists(userId);
       }
     }

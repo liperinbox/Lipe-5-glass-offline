@@ -15,6 +15,7 @@ import {
   Heart,
   Layers,
   Minus,
+  PiggyBank,
   Plus,
   Repeat,
   Search,
@@ -58,6 +59,7 @@ import {
   ResolvedRowTag,
 } from '../utils/cashflowGrouping';
 import { findConnectedLoanBundle } from '../utils/loanGroup';
+import { DeficitRescueTarget } from '../utils/deficitRescue';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface LedgerTableProps {
@@ -93,6 +95,7 @@ interface LedgerTableProps {
   ) => boolean;
   onDeleteSelected: () => void;
   onOpenAutomation?: (automationId: string) => void;
+  onOpenDeficitRescue?: (target: DeficitRescueTarget) => void;
   onAddTransaction: () => void;
   startingBalance: number;
   startingDate: string;
@@ -378,6 +381,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   onMoveTransaction,
   onDeleteSelected,
   onOpenAutomation,
+  onOpenDeficitRescue,
   onAddTransaction,
   startingBalance,
   startingDate,
@@ -645,14 +649,14 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   }, [filteredRows]);
 
   const selectableFilteredRows = useMemo(
-    () => filteredRows.filter((row) => !row.automationId),
+    () => filteredRows.filter((row) => !row.automationId && !row.deficitBankTxId),
     [filteredRows]
   );
 
   const monthRowIdsMap = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const row of filteredRows) {
-      if (row.automationId) continue;
+      if (row.automationId || row.deficitBankTxId) continue;
       const list = map.get(row.monthKey);
       if (list) list.push(row.id);
       else map.set(row.monthKey, [row.id]);
@@ -810,6 +814,56 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     () => buildGroupedTimelineEntries(timelineEntries, resolveRowTag, hiddenIds, todayKey, cards),
     [timelineEntries, resolveRowTag, hiddenIds, todayKey, cards]
   );
+
+  // Earliest chronological future entry after Today / Live Balance whose running balance drops below 0
+  const nearestFutureDeficit = useMemo<{
+    entryKey: string;
+    rowId: string | null;
+    target: DeficitRescueTarget;
+  } | null>(() => {
+    for (const entry of groupedTimelineEntries) {
+      if (entry.kind === 'today' || entry.kind === 'start') continue;
+      if (entry.kind === 'tx') {
+        const row = entry.row;
+        if (row.date <= todayKey) continue;
+        if (row.isHidden || hiddenIds.has(row.id)) continue;
+        if (row.runningBalance < 0) {
+          return {
+            entryKey: entry.key,
+            rowId: row.id,
+            target: {
+              date: row.date,
+              balance: row.runningBalance,
+              deficitAmount: Math.round(Math.abs(row.runningBalance) * 100) / 100,
+              label: row.description || 'Upcoming Expense',
+            },
+          };
+        }
+      } else if (entry.kind === 'group') {
+        if (entry.date <= todayKey) continue;
+        if (entry.endingBalance < 0) {
+          const firstNegChild = entry.children.find(
+            (c) => !c.isHidden && !hiddenIds.has(c.id) && c.runningBalance < 0
+          );
+          const label =
+            entry.groupKind === 'card-due'
+              ? `${entry.cardName || 'Card'} Due`
+              : entry.highlightedDescription || entry.compactDescription || 'Grouped Expense';
+          return {
+            entryKey: entry.key,
+            rowId: firstNegChild?.id ?? null,
+            target: {
+              date: entry.date,
+              balance: entry.endingBalance,
+              deficitAmount: Math.round(Math.abs(entry.endingBalance) * 100) / 100,
+              label,
+            },
+          };
+        }
+      }
+    }
+    return null;
+  }, [groupedTimelineEntries, todayKey, hiddenIds]);
 
   useLayoutEffect(() => {
     if (!highlightedTxId) return;
@@ -1027,7 +1081,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     if (selectedIds.size !== 1) return null;
     const targetId = Array.from(selectedIds)[0];
     const found = rows.find((r) => r.id === targetId) ?? null;
-    return found && !found.automationId ? found : null;
+    return found && !found.automationId && !found.deficitBankTxId ? found : null;
   }, [selectedIds, rows]);
 
   const renderAssignedLogoBadge = (
@@ -1137,7 +1191,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     }
 
     const activeRow = filteredRows.find((r) => r.id === activeRowId);
-    if (!activeRow || activeRow.automationId) {
+    if (!activeRow || activeRow.automationId || activeRow.deficitBankTxId) {
       setBookmarkAnchor(null);
       return;
     }
@@ -1361,7 +1415,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
       row: ComputedTransactionRow,
       mode: 'desktop' | 'mobile'
     ) => {
-      if (row.automationId) return;
+      if (row.automationId || row.deficitBankTxId) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
@@ -1600,6 +1654,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   const handleRowClick = (row: ComputedTransactionRow) => {
     if (dragMetaRef.current?.hasMoved) return;
     if (performance.now() - lastDragEndedAtRef.current < 180) return;
+    if (row.deficitBankTxId) return;
     if (isSelectionMode) {
       if (row.automationId) return;
       onToggleSelect(row.id);
@@ -1615,6 +1670,10 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   ) => {
     const btnSize = compact ? 'w-8 h-8' : 'w-9 h-9';
     const iconSize = compact ? 'w-3.5 h-3.5' : 'w-4 h-4';
+
+    if (row.deficitBankTxId) {
+      return null;
+    }
 
     if (row.automationId) {
       return (
@@ -2480,7 +2539,8 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                         const isPastDate = row.date < todayKey;
                         const isHighlighted = highlightedTxId === row.id;
                         const isAutomationRow = Boolean(row.automationId);
-                        const isSelected = !isAutomationRow && selectedIds.has(row.id);
+                        const isDeficitBankRow = Boolean(row.deficitBankTxId);
+                        const isSelected = !isAutomationRow && !isDeficitBankRow && selectedIds.has(row.id);
                         const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
                         const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
                         const isLoanInflow = Boolean(
@@ -2488,8 +2548,8 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                         );
                         const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
                         const isBeingDragged = dragVisual?.row.id === row.id;
-                        const isPopped = !isSelectionMode && activeRowId === row.id;
-                        const hideDayButton = isPopped && !isAutomationRow;
+                        const isPopped = !isSelectionMode && !isDeficitBankRow && activeRowId === row.id;
+                        const hideDayButton = isPopped && !isAutomationRow && !isDeficitBankRow;
                         const isBubbleNew = bubbleNewIds.has(row.id);
                         const isDragSettled = dragSettledIds.has(row.id);
                         const isPartingAbove = partingAboveIds.has(row.id);
@@ -2527,7 +2587,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                             onClick={() => handleRowClick(row)}
                             className={`${
                               isPastDate ? 'text-[11.5px] leading-tight' : 'text-[13px] leading-snug'
-                            } transition-all duration-200 ease-out cursor-pointer ${
+                            } transition-all duration-200 ease-out ${
+                              isDeficitBankRow ? 'cursor-default' : 'cursor-pointer'
+                            } ${
                               isSelectionMode ? 'select-none' : ''
                             } ${
                               isBeingDragged
@@ -2590,7 +2652,11 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                             >
                               <span className="inline-flex items-center gap-1.5">
                                 {isSelectionMode &&
-                                  (isAutomationRow ? (
+                                  (isDeficitBankRow ? (
+                                    <PiggyBank
+                                      className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-[#0F8A5F]`}
+                                    />
+                                  ) : isAutomationRow ? (
                                     <Repeat
                                       className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
                                     />
@@ -2607,39 +2673,51 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     className="w-1.5 h-1.5 rounded-full bg-[#31b5ff]/45 shrink-0"
                                   />
                                 )}
-                                <button
-                                  type="button"
-                                  aria-label={
-                                    isHidden
-                                      ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                      : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                  }
-                                  aria-pressed={isHidden}
-                                  aria-hidden={hideDayButton}
-                                  tabIndex={hideDayButton ? -1 : 0}
-                                  title={
-                                    isHidden
-                                      ? 'Restore entry to running balance'
-                                      : 'Temporarily hide entry from running balance'
-                                  }
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleHide(row.id);
-                                  }}
-                                  className={`inline-flex items-center justify-center ${
-                                    isPastDate
-                                      ? 'min-w-[22px] min-h-[22px]'
-                                      : 'min-w-[24px] min-h-[24px]'
-                                  } px-1 -mx-1 rounded-md hover:bg-slate-900/10 transition-opacity duration-150 cursor-pointer ${
-                                    hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                                  }`}
-                                >
-                                  {isHidden ? (
-                                    <EyeOff className="w-3 h-3 text-slate-400" />
-                                  ) : (
-                                    <span>{formatDayOfMonth(row.date)}</span>
-                                  )}
-                                </button>
+                                {isDeficitBankRow ? (
+                                  <span
+                                    className={`inline-flex items-center justify-center ${
+                                      isPastDate
+                                        ? 'min-w-[22px] min-h-[22px]'
+                                        : 'min-w-[24px] min-h-[24px]'
+                                    } px-1 -mx-1`}
+                                  >
+                                    {formatDayOfMonth(row.date)}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={
+                                      isHidden
+                                        ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                        : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                    }
+                                    aria-pressed={isHidden}
+                                    aria-hidden={hideDayButton}
+                                    tabIndex={hideDayButton ? -1 : 0}
+                                    title={
+                                      isHidden
+                                        ? 'Restore entry to running balance'
+                                        : 'Temporarily hide entry from running balance'
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onToggleHide(row.id);
+                                    }}
+                                    className={`inline-flex items-center justify-center ${
+                                      isPastDate
+                                        ? 'min-w-[22px] min-h-[22px]'
+                                        : 'min-w-[24px] min-h-[24px]'
+                                    } px-1 -mx-1 rounded-md hover:bg-slate-900/10 transition-opacity duration-150 cursor-pointer ${
+                                      hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                                    }`}
+                                  >
+                                    {isHidden ? (
+                                      <EyeOff className="w-3 h-3 text-slate-400" />
+                                    ) : (
+                                      <span>{formatDayOfMonth(row.date)}</span>
+                                    )}
+                                  </button>
+                                )}
                               </span>
                             </td>
 
@@ -2701,6 +2779,28 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     } truncate`}
                                   >
                                     {row.description}
+                                  </span>
+                                </div>
+                              ) : isDeficitBankRow ? (
+                                <div
+                                  className="inline-flex items-center gap-1.5 max-w-[120px]"
+                                  title="Deficit Bank withdrawal"
+                                >
+                                  <span
+                                    className={`${
+                                      isPastDate ? 'w-4 h-4' : 'w-[18px] h-[18px]'
+                                    } rounded-md bg-emerald-50 border border-emerald-200/80 text-[#0F8A5F] flex items-center justify-center shrink-0`}
+                                  >
+                                    <PiggyBank className="w-2.5 h-2.5" />
+                                  </span>
+                                  <span
+                                    className={`${
+                                      isPastDate
+                                        ? 'text-[10px] font-semibold text-[#0F8A5F]/80'
+                                        : 'text-[11px] font-semibold text-[#0F8A5F]'
+                                    } truncate`}
+                                  >
+                                    Deficit Bank
                                   </span>
                                 </div>
                               ) : (
@@ -2773,7 +2873,31 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                       : 'text-gray-600'
                               }`}
                             >
-                              {formatPeso(row.runningBalance)}
+                              {onOpenDeficitRescue &&
+                              !isHidden &&
+                              row.isNegativeBalance &&
+                              nearestFutureDeficit?.rowId === row.id ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenDeficitRescue({
+                                      date: row.date,
+                                      balance: row.runningBalance,
+                                      deficitAmount:
+                                        Math.round(Math.abs(row.runningBalance) * 100) / 100,
+                                      label: row.description || 'Upcoming Expense',
+                                    });
+                                  }}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  className="inline p-0 m-0 bg-transparent border-0 font-mono tabular-nums font-bold text-inherit leading-inherit cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid hover:opacity-80 focus-visible:outline-none focus-visible:underline"
+                                  title="Click for 3 best ways to cover this nearest future deficit"
+                                >
+                                  {formatPeso(row.runningBalance)}
+                                </button>
+                              ) : (
+                                formatPeso(row.runningBalance)
+                              )}
                             </td>
 
                             {/* 5. Description */}
@@ -2882,7 +3006,17 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     isPopped ? 'opacity-0 pointer-events-none' : 'opacity-100'
                                   }`}
                                 >
-                                  {isAutomationRow ? (
+                                  {isDeficitBankRow ? (
+                                    <span
+                                      title="Withdrawn from Deficit Bank — delete in Deficit Bank only"
+                                      aria-label="Withdrawn from Deficit Bank — managed in Deficit Bank"
+                                      className={`${
+                                        isPastDate ? 'p-1' : 'p-1.5'
+                                      } rounded-lg text-[#0F8A5F]/75 inline-flex items-center justify-center`}
+                                    >
+                                      <PiggyBank className={isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                                    </span>
+                                  ) : isAutomationRow ? (
                                     <button
                                       type="button"
                                       title={
@@ -3086,7 +3220,24 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     entry.isNegativeBalance ? theme.negativeText : theme.muted
                                   }`}
                                 >
-                                  {formatPeso(entry.endingBalance)}
+                                  {onOpenDeficitRescue &&
+                                  entry.isNegativeBalance &&
+                                  nearestFutureDeficit?.entryKey === entry.key ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenDeficitRescue(nearestFutureDeficit.target);
+                                      }}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      className="inline p-0 m-0 bg-transparent border-0 font-mono tabular-nums font-bold text-inherit leading-inherit cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid hover:opacity-80 focus-visible:outline-none focus-visible:underline"
+                                      title="Click for 3 best ways to cover this nearest future deficit"
+                                    >
+                                      {formatPeso(entry.endingBalance)}
+                                    </button>
+                                  ) : (
+                                    formatPeso(entry.endingBalance)
+                                  )}
                                 </td>
 
                                 {/* 5. Card Name & Due Summary */}
@@ -3329,7 +3480,24 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                       : 'text-gray-600'
                                 }`}
                               >
-                                {formatPeso(entry.endingBalance)}
+                                {onOpenDeficitRescue &&
+                                entry.isNegativeBalance &&
+                                nearestFutureDeficit?.entryKey === entry.key ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenDeficitRescue(nearestFutureDeficit.target);
+                                    }}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    className="inline p-0 m-0 bg-transparent border-0 font-mono tabular-nums font-bold text-inherit leading-inherit cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid hover:opacity-80 focus-visible:outline-none focus-visible:underline"
+                                    title="Click for 3 best ways to cover this nearest future deficit"
+                                  >
+                                    {formatPeso(entry.endingBalance)}
+                                  </button>
+                                ) : (
+                                  formatPeso(entry.endingBalance)
+                                )}
                               </td>
 
                               {/* 5. Highlighted Description & Compact Description */}
@@ -3637,7 +3805,8 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                     ) => {
                       const isPastDate = row.date < todayKey;
                       const isAutomationRow = Boolean(row.automationId);
-                      const isSelected = !isAutomationRow && selectedIds.has(row.id);
+                      const isDeficitBankRow = Boolean(row.deficitBankTxId);
+                      const isSelected = !isAutomationRow && !isDeficitBankRow && selectedIds.has(row.id);
                       const isHidden = Boolean(row.isHidden || hiddenIds.has(row.id));
                       const isCreditDisplay = Boolean(row.isCreditDisplayOnly);
                       const isLoanInflow = Boolean(
@@ -3645,8 +3814,8 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                       );
                       const isLoanOutflow = Boolean(row.isLoan && row.type === 'outflow');
                       const isBeingDragged = dragVisual?.row.id === row.id;
-                      const isPopped = !isSelectionMode && activeRowId === row.id;
-                      const hideDayButton = isPopped && !isAutomationRow;
+                      const isPopped = !isSelectionMode && !isDeficitBankRow && activeRowId === row.id;
+                      const hideDayButton = isPopped && !isAutomationRow && !isDeficitBankRow;
                       const isBubbleNew = bubbleNewIds.has(row.id);
                       const isDragSettled = dragSettledIds.has(row.id);
                       const isPartingAbove = partingAboveIds.has(row.id);
@@ -3684,7 +3853,9 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                           onClick={() => handleRowClick(row)}
                           className={`relative ${isNestedChild ? 'pl-7 pr-3.5' : 'px-3.5'} ${
                             isPastDate ? 'py-1.5' : 'py-2'
-                          } min-h-[46px] transition-all duration-200 ease-out cursor-pointer ${
+                          } min-h-[46px] transition-all duration-200 ease-out ${
+                            isDeficitBankRow ? 'cursor-default' : 'cursor-pointer'
+                          } ${
                             isSelectionMode ? 'select-none' : ''
                           } ${
                             isBeingDragged
@@ -3732,7 +3903,11 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                           <div className="cashflow-mobile-bubble-inner flex items-center justify-between gap-2.5">
                             <div className="flex items-center gap-2 min-w-0 flex-1">
                               {isSelectionMode &&
-                                (isAutomationRow ? (
+                                (isDeficitBankRow ? (
+                                  <PiggyBank
+                                    className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-[#0F8A5F]`}
+                                  />
+                                ) : isAutomationRow ? (
                                   <Repeat
                                     className={`${isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-rose-400`}
                                   />
@@ -3749,47 +3924,59 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                   className="w-1.5 h-1.5 rounded-full bg-[#31b5ff]/45 shrink-0"
                                 />
                               )}
-                              <button
-                                type="button"
-                                aria-label={
-                                  isHidden
-                                    ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                    : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
-                                }
-                                aria-pressed={isHidden}
-                                aria-hidden={hideDayButton}
-                                tabIndex={hideDayButton ? -1 : 0}
-                                title={
-                                  isHidden
-                                    ? 'Restore entry to running balance'
-                                    : 'Temporarily hide entry from running balance'
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleHide(row.id);
-                                }}
-                                className={`inline-flex items-center justify-center ${
-                                  isHidden
-                                    ? isPastDate
-                                      ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-400'
-                                      : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-400'
-                                    : isPastDate
+                              {isDeficitBankRow ? (
+                                <span
+                                  className={`inline-flex items-center justify-center ${
+                                    isPastDate
                                       ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-500'
                                       : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-600'
-                                } -ml-1 rounded-lg font-mono tabular-nums hover:bg-slate-900/10 transition-opacity duration-150 shrink-0 cursor-pointer ${
-                                  hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                                }`}
-                              >
-                                {isHidden ? (
-                                  <EyeOff
-                                    className={`${
-                                      isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'
-                                    } text-slate-400`}
-                                  />
-                                ) : (
-                                  <span>{formatDayOfMonth(row.date)}</span>
-                                )}
-                              </button>
+                                  } -ml-1 rounded-lg font-mono tabular-nums shrink-0`}
+                                >
+                                  {formatDayOfMonth(row.date)}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={
+                                    isHidden
+                                      ? `Show ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                      : `Hide ${row.description} (day ${formatDayOfMonth(row.date)})`
+                                  }
+                                  aria-pressed={isHidden}
+                                  aria-hidden={hideDayButton}
+                                  tabIndex={hideDayButton ? -1 : 0}
+                                  title={
+                                    isHidden
+                                      ? 'Restore entry to running balance'
+                                      : 'Temporarily hide entry from running balance'
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleHide(row.id);
+                                  }}
+                                  className={`inline-flex items-center justify-center ${
+                                    isHidden
+                                      ? isPastDate
+                                        ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-400'
+                                        : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-400'
+                                      : isPastDate
+                                        ? 'min-w-[24px] min-h-[24px] text-[10px] font-medium text-slate-500'
+                                        : 'min-w-[28px] min-h-[28px] text-[11px] font-semibold text-slate-600'
+                                  } -ml-1 rounded-lg font-mono tabular-nums hover:bg-slate-900/10 transition-opacity duration-150 shrink-0 cursor-pointer ${
+                                    hideDayButton ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                                  }`}
+                                >
+                                  {isHidden ? (
+                                    <EyeOff
+                                      className={`${
+                                        isPastDate ? 'w-3 h-3' : 'w-3.5 h-3.5'
+                                      } text-slate-400`}
+                                    />
+                                  ) : (
+                                    <span>{formatDayOfMonth(row.date)}</span>
+                                  )}
+                                </button>
+                              )}
                               {assignedItem ? (
                                 <span
                                   className={`shrink-0 ${isHidden ? 'grayscale opacity-65' : ''}`}
@@ -3801,6 +3988,15 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                     false,
                                     isRedDefaultAutoIcon ? '#ff0000' : undefined
                                   )}
+                                </span>
+                              ) : isDeficitBankRow ? (
+                                <span
+                                  className={`${
+                                    isPastDate ? 'w-[18px] h-[18px]' : 'w-5 h-5'
+                                  } rounded-md bg-emerald-50 border border-emerald-200/80 text-[#0F8A5F] flex items-center justify-center shrink-0`}
+                                  title="Withdrawn from Deficit Bank — delete in Deficit Bank only"
+                                >
+                                  <PiggyBank className={isPastDate ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
                                 </span>
                               ) : isRedDefaultAutoIcon ? (
                                 <span
@@ -3894,6 +4090,16 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                       {row.sellBusinessId ? 'Sell Business' : 'Loan Business'}
                                     </span>
                                   )}
+                                  {isDeficitBankRow && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md border bg-emerald-50 border-emerald-200/90 text-[#0F8A5F] ${
+                                        isPastDate ? 'text-[8px]' : 'text-[9px]'
+                                      } font-bold leading-none shrink-0 select-none whitespace-nowrap`}
+                                      title="Withdrawn from Deficit Bank — delete in Deficit Bank only"
+                                    >
+                                      Deficit Bank
+                                    </span>
+                                  )}
                                   {row.hearted && !isPopped && (
                                     <Heart
                                       className={`${
@@ -3945,7 +4151,31 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                         : 'text-gray-600'
                                 }`}
                               >
-                                {formatPeso(row.runningBalance)}
+                                {onOpenDeficitRescue &&
+                                !isHidden &&
+                                row.isNegativeBalance &&
+                                nearestFutureDeficit?.rowId === row.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenDeficitRescue({
+                                        date: row.date,
+                                        balance: row.runningBalance,
+                                        deficitAmount:
+                                          Math.round(Math.abs(row.runningBalance) * 100) / 100,
+                                        label: row.description || 'Upcoming Expense',
+                                      });
+                                    }}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    className="inline p-0 m-0 bg-transparent border-0 font-mono tabular-nums font-bold text-inherit leading-inherit cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid active:opacity-75 focus-visible:outline-none focus-visible:underline"
+                                    title="Tap for 3 best ways to cover this nearest future deficit"
+                                  >
+                                    {formatPeso(row.runningBalance)}
+                                  </button>
+                                ) : (
+                                  formatPeso(row.runningBalance)
+                                )}
                               </div>
                             </div>
                           </div>
@@ -4059,13 +4289,38 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                                   >
                                     -{formatPeso(entry.sumAmount)}
                                   </span>
-                                  <span
-                                    className={`text-[10px] font-mono tabular-nums font-semibold ${
-                                      entry.isNegativeBalance ? theme.negativeText : theme.muted
-                                    }`}
-                                  >
-                                    {formatPeso(entry.endingBalance)}
-                                  </span>
+                                  {onOpenDeficitRescue &&
+                                  entry.isNegativeBalance &&
+                                  nearestFutureDeficit?.entryKey === entry.key ? (
+                                    <span
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenDeficitRescue(nearestFutureDeficit.target);
+                                      }}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          onOpenDeficitRescue(nearestFutureDeficit.target);
+                                        }
+                                      }}
+                                      className={`text-[10px] font-mono tabular-nums font-semibold cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid active:opacity-75 focus-visible:outline-none focus-visible:underline ${theme.negativeText}`}
+                                      title="Tap for 3 best ways to cover this nearest future deficit"
+                                    >
+                                      {formatPeso(entry.endingBalance)}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`text-[10px] font-mono tabular-nums font-semibold ${
+                                        entry.isNegativeBalance ? theme.negativeText : theme.muted
+                                      }`}
+                                    >
+                                      {formatPeso(entry.endingBalance)}
+                                    </span>
+                                  )}
                                   {isExpanded ? (
                                     <ChevronDown className={`w-3.5 h-3.5 shrink-0 ${theme.chevron}`} />
                                   ) : (
@@ -4250,19 +4505,46 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span
-                                  className={`${
-                                    isPastDate ? 'text-[11px]' : 'text-xs'
-                                  } font-mono tabular-nums font-bold ${
-                                    entry.isNegativeBalance
-                                      ? 'text-[#ff0000]'
-                                      : isPastDate
-                                        ? 'text-slate-500'
-                                        : 'text-gray-600'
-                                  }`}
-                                >
-                                  {formatPeso(entry.endingBalance)}
-                                </span>
+                                {onOpenDeficitRescue &&
+                                entry.isNegativeBalance &&
+                                nearestFutureDeficit?.entryKey === entry.key ? (
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenDeficitRescue(nearestFutureDeficit.target);
+                                    }}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        onOpenDeficitRescue(nearestFutureDeficit.target);
+                                      }
+                                    }}
+                                    className={`${
+                                      isPastDate ? 'text-[11px]' : 'text-xs'
+                                    } font-mono tabular-nums font-bold text-[#ff0000] cursor-pointer underline decoration-dotted underline-offset-[3px] decoration-current/60 hover:decoration-solid active:opacity-75 focus-visible:outline-none focus-visible:underline`}
+                                    title="Tap for 3 best ways to cover this nearest future deficit"
+                                  >
+                                    {formatPeso(entry.endingBalance)}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`${
+                                      isPastDate ? 'text-[11px]' : 'text-xs'
+                                    } font-mono tabular-nums font-bold ${
+                                      entry.isNegativeBalance
+                                        ? 'text-[#ff0000]'
+                                        : isPastDate
+                                          ? 'text-slate-500'
+                                          : 'text-gray-600'
+                                    }`}
+                                  >
+                                    {formatPeso(entry.endingBalance)}
+                                  </span>
+                                )}
                                 {isExpanded ? (
                                   <ChevronDown className="w-4 h-4 text-[#0284C7] shrink-0" />
                                 ) : (
